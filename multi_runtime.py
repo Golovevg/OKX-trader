@@ -1,0 +1,78 @@
+"""Offline multi-instrument coordinator, single writer, fail-closed recovery."""
+from continuous_runtime import *
+from risk_engine import Exposure
+
+class MultiRuntime(ContinuousRuntime):
+    def __init__(self,path,store,capital,max_positions=10):
+        if type(max_positions) is not int or max_positions<1: raise ValueError('max_positions')
+        self.path=Path(path); self.store=store; self.lock=RLock(); self.max_positions=max_positions
+        self.risk=RiskEngine(); self.sim=ExecutionSimulator(); self.ledger=Ledger(capital)
+        self.meta={}; self.marks={}; self.peak=capital; self.recovered=False
+        backup=self.path.with_name(self.path.name+'.bak')
+        if self.path.exists() or backup.exists():
+            for p in (self.path,backup):
+                try:
+                    s=self.read(p); sim=decode(s['sim'].encode()); ledger=Ledger.replay(capital,sim)
+                    if D(s['capital'])!=capital: raise ValueError('capital mismatch')
+                    marks={k:D(v) for k,v in s['marks'].items()}; meta=s['meta']; peak=D(s['peak'])
+                    if any(v.quantity and k not in meta for k,v in ledger.positions.items()): raise ValueError('missing metadata')
+                    ledger.account(marks,{k:D(v['leverage']) for k,v in meta.items()})
+                    self.sim=sim; self.ledger=ledger; self.meta=meta; self.marks=marks; self.peak=peak; self.recovered=True; self.risk.halted=True; break
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError): continue
+            else: raise ValueError('no valid checkpoint')
+        else: self.persist()
+    @staticmethod
+    def read(path):
+        e=json.loads(path.read_bytes()); s=e['state']
+        if s['version']!=1 or hashlib.sha256(canonical(s)).hexdigest()!=e['sha256']: raise ValueError('checksum')
+        return s
+    def persist(self):
+        s=dict(version=1,capital=str(self.ledger.capital),sim=encode(self.sim).decode(),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
+        try:
+            if self.path.exists():
+                self.read(self.path); atomic_write(self.path.with_name(self.path.name+'.bak'),self.path.read_bytes())
+            atomic_write(self.path,canonical(dict(state=s,sha256=hashlib.sha256(canonical(s)).hexdigest())))
+        except Exception:
+            self.sim.halt(); self.risk.halted=True; raise
+    def account(self):
+        return self.ledger.account(self.marks,{k:D(v['leverage']) for k,v in self.meta.items()})
+    def submit(self,request,target,now):
+        with self.lock:
+            if not self.ready() or len(self.meta)>=self.max_positions or request.instrument in self.meta: return Decision(False,'busy_or_halted')
+            if request.id.startswith('exit:') or request.id in self.sim.orders or request.fee!=self.sim.fee or not positive(target) or request.side*(target-request.price*(1+request.side*request.slippage))<=0: return Decision(False,'invalid_entry')
+            # Conservatively retain full reservations and subtract current used margin too.
+            a=self.account(); self.peak=max(self.peak,a['equity']); s=Snapshot(a['equity'],self.peak,a['free_margin'],now,True,True,True)
+            d=self.risk.reserve(s,request,now)
+            if not d.accepted: return d
+            try:
+                self.sim.submit(Order(request.id,request.instrument,request.side,d.lots*request.base_per_lot,now,request.price*(1+request.side*request.slippage)))
+                self.meta[request.instrument]=dict(entry=request.id,stop=str(request.stop),target=str(target),leverage=str(request.leverage),exit=None)
+                self.marks[request.instrument]=request.price; self.persist(); return d
+            except Exception:
+                self.sim.halt(); self.risk.halted=True; raise
+    def tick(self,instrument,t,bid,ask,available):
+        with self.lock:
+            if self.sim.halted: return []
+            try:
+                status=self.store.status()
+                if status['mode']!='research': self.sim.halt(); self.risk.halted=True; return []
+                if status['paused'] or self.risk.halted:
+                    for m in self.meta.values(): self.sim.cancel(m['entry'])
+                m=self.meta.get(instrument); p=self.ledger.positions.get(instrument,Position())
+                if m and p.quantity and not m['exit']:
+                    stop,target=D(m['stop']),D(m['target']); trigger=(bid<=stop or bid>=target) if p.quantity>0 else (ask>=stop or ask<=target)
+                    if trigger or self.risk.halted:
+                        self.sim.cancel(m['entry']); m['exit']='exit:'+m['entry']; self.sim.submit(Order(m['exit'],instrument,-1 if p.quantity>0 else 1,abs(p.quantity),t))
+                fills=self.sim.tick(instrument,t,bid,ask,available)
+                for f in fills: self.ledger.apply(self.sim.orders[f.order_id],f)
+                if m:
+                    p=self.ledger.positions.get(instrument,Position()); self.marks[instrument]=bid if p.quantity>=0 else ask
+                    if not p.quantity and self.sim.orders[m['entry']].status in ('filled','cancelled'):
+                        self.risk.resolve(m['entry'],exchange_confirmed=True); del self.meta[instrument]; del self.marks[instrument]
+                a=self.account(); self.peak=max(self.peak,a['equity'])
+                if a['equity']<=self.peak*(1-self.risk.limits.drawdown) or a['free_margin']<0:
+                    self.risk.halted=True
+                    for m in self.meta.values(): self.sim.cancel(m['entry'])
+                self.persist(); return fills
+            except Exception:
+                self.sim.halt(); self.risk.halted=True; raise
