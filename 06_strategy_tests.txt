@@ -1,0 +1,12 @@
+test_bad (test_strategies.Tests.test_bad) ... ok
+test_duplicate (test_strategies.Tests.test_duplicate) ... ok
+test_flat (test_strategies.Tests.test_flat) ... ok
+test_prefix (test_strategies.Tests.test_prefix) ... ok
+test_pullback (test_strategies.Tests.test_pullback) ... ok
+test_trends (test_strategies.Tests.test_trends) ... ok
+test_warmup (test_strategies.Tests.test_warmup) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.011s
+
+OK
