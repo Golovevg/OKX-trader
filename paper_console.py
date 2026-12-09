@@ -55,7 +55,7 @@ class Console:
     def snapshot(self):
         with self.lock:
             r=self.runtime
-            return dict(mode='offline_paper',paused=self.gate.paused,halted=r.risk.halted or r.sim.halted,report=self.report,error=self.error,account=r.account(),peak=r.peak,positions={i:dict(quantity=p.quantity,entry=p.entry,mark=r.marks.get(i),**r.meta.get(i,{})) for i,p in r.ledger.positions.items() if p.quantity},fills=[vars(f) for f in r.sim.fills[-100:]],config=self.config)
+            return dict(mode='offline_paper',paused=self.gate.paused,halted=r.risk.halted or r.sim.halted,report=self.report,error=self.error,account=r.account(),peak=r.peak,positions={i:dict(**{k:v for k,v in r.meta.get(i,{}).items() if k != "entry"}, quantity=p.quantity, entry=p.entry, entry_order_id=r.meta.get(i,{}).get("entry"), mark=r.marks.get(i)) for i,p in r.ledger.positions.items() if p.quantity},fills=[vars(f) for f in r.sim.fills[-100:]],config=self.config)
     def worker(self):
         while True: self.step(); time.sleep(self.config['interval'])
 
