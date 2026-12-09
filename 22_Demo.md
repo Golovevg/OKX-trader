@@ -1,0 +1,2 @@
+# Offline demo adapter
+Builds unsigned demo-only request descriptions for isolated linear USDT swaps in net position mode. No HTTP transport, no keys, no execution. Size is contracts, not base units; caller must validate instrument specifications and risk before any future transport. ACK is not a fill. Ambiguous replies fail closed. No spot margin, stop orders, account reconciliation, or connection to Risk Engine yet. Synthetic tests only. Protocol must be checked against official documentation and tested on demo before adding transport.
