@@ -1,0 +1,33 @@
+import unittest
+from backtest import Config,simulate
+from strategies import Signal,signals
+from test_strategies import rows
+class BacktestTests(unittest.TestCase):
+ def run_case(self,prices,targets,market='swap',fee=0,slippage=0,carry=None,dist=10):
+  r=rows(prices); s=[Signal(int(x[0]),t,dist if t else None) for x,t in zip(r,targets)]
+  return simulate(r,s,'5m',Config(market,fee,slippage),carry if carry is not None else [0]*len(r))
+ def test_next_open(self):
+  a=self.run_case([100,110,120],[1,1,1]); self.assertEqual(a['trades'][0]['entry'],110); self.assertAlmostEqual(a['final'],100.5)
+ def test_short(self):
+  a=self.run_case([100,100,90],[ -1,-1,-1]); self.assertAlmostEqual(a['final'],100.5)
+ def test_gap(self):
+  a=self.run_case([100,100,70],[1,1,1]); self.assertEqual(a['trades'][0]['reason'],'gap_stop'); self.assertAlmostEqual(a['final'],98.5)
+ def test_costs(self):
+  a=self.run_case([100,100,100],[1,1,1],fee=.001,slippage=.001,carry=[0,.001,.001]); self.assertLess(a['final'],100); self.assertAlmostEqual(a['final']-100,sum(t['net'] for t in a['trades'])); self.assertGreater(a['carry'],0)
+ def test_funding_short(self):
+  a=self.run_case([100,100,100],[-1,-1,-1],carry=[0,.001,.001]); self.assertGreater(a['final'],100)
+ def test_borrow(self):
+  for d in (-1,1): self.assertLess(self.run_case([100,100,100],[d]*3,market='margin',carry=[0,.001,.001])['final'],100)
+ def test_last_signal(self): self.assertEqual(self.run_case([100,100],[0,1])['trades'],[])
+ def test_missing(self):
+  r=rows([100,101,102]); r.pop(1)
+  with self.assertRaises(ValueError): simulate(r,signals(r,'momentum'),'5m',Config('swap',0,0),[0,0])
+ def test_stop_no_reentry(self):
+  a=self.run_case([100,100,98,99,100],[1]*5,dist=1); self.assertEqual(len(a['trades']),1)
+ def test_drawdown(self):
+  a=self.run_case([100,100,1,1],[1]*4,dist=.2); self.assertTrue(a['halted']); self.assertGreater(a['max_dd'],.15)
+ def test_strategy_integration(self):
+  r=rows([100+i*.2 for i in range(250)])
+  for name in ('donchian','ema_trend','pullback','momentum'):
+   a=simulate(r,signals(r,name),'5m',Config('swap',.001,.001),[0]*len(r)); self.assertAlmostEqual(a['final']-100,sum(t['net'] for t in a['trades']),places=8)
+if __name__=='__main__': unittest.main()
