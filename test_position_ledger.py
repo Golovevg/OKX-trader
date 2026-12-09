@@ -1,0 +1,34 @@
+import unittest
+from decimal import Decimal as D
+from execution_sim import Order, Fill, ExecutionSimulator
+from position_ledger import Ledger
+from recovery import encode, decode
+
+class LedgerTests(unittest.TestCase):
+    def setUp(self): self.l=Ledger(D(1000))
+    def fill(self,id,side,q,p,t):
+        self.l.apply(Order(id,'BTC',side,D(q),0),Fill(id,D(q),D(p),D(1),t))
+    def test_long_partial(self):
+        self.fill('a',1,2,100,1); self.fill('b',-1,1,120,2)
+        a=self.l.account({'BTC':D(110)},{'BTC':D(2)})
+        self.assertEqual(a,dict(equity=D(1028),realized=D(20),fees=D(2),unrealized=D(10),margin=D(55),free_margin=D(973)))
+    def test_short(self):
+        self.fill('a',-1,2,100,1); self.fill('b',1,2,80,2)
+        self.assertEqual(self.l.account({}, {})['equity'],D(1038))
+    def test_average(self):
+        self.fill('a',1,1,100,1); self.fill('a',1,1,120,2)
+        self.assertEqual(self.l.positions['BTC'].entry,D(110))
+    def test_duplicate(self):
+        self.fill('a',1,1,100,1)
+        with self.assertRaises(ValueError): self.fill('a',1,1,100,1)
+    def test_reversal(self):
+        self.fill('a',1,1,100,1)
+        with self.assertRaises(ValueError): self.fill('b',-1,2,100,2)
+        self.assertEqual(self.l.positions['BTC'].quantity,D(1))
+    def test_bracket(self):
+        self.fill('a',-1,1,100,1)
+        self.assertEqual(self.l.exit_trigger('BTC',D(109),D(110),D(110),D(80)),'stop')
+        self.assertEqual(self.l.exit_trigger('BTC',D(79),D(80),D(110),D(80)),'target')
+    def test_replay(self):
+        s=ExecutionSimulator(); s.submit(Order('a','BTC',1,D(2),0)); s.tick('BTC',1,D(99),D(100),D(1))
+        self.assertEqual(Ledger.replay(D(1000),s).positions,Ledger.replay(D(1000),decode(encode(s))).positions)
