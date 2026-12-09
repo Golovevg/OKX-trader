@@ -1,0 +1,90 @@
+"""Local-only paper console; no private exchange endpoints. Single worker."""
+import argparse, json, secrets, threading, time, html
+from decimal import Decimal as D
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from multi_runtime import MultiRuntime
+from strategy_router import Rule, Quote
+from paper_cycle import PaperCycle
+from risk_engine import Limits, RiskEngine
+from okx_data import BARS
+
+class Gate:
+    def __init__(self): self.paused=True
+    def status(self): return dict(mode='research',paused=self.paused)
+
+def load(path):
+    c=json.loads(Path(path).read_text()); 
+    if c['mode']!='offline_paper': raise ValueError('paper only')
+    capital=D(c['capital']); limits=Limits(**{k:int(v) if k=='max_age_ms' else D(v) for k,v in c['limits'].items()}); RiskEngine(limits)
+    if not capital.is_finite() or capital<=0 or type(c['max_positions']) is not int or c['max_positions']<1 or type(c['interval']) is not int or c['interval']<1: raise ValueError('configuration')
+    specs={}; rules=[]
+    for i,s in c['instruments'].items():
+        if not i.endswith('-USDT-SWAP'): raise ValueError('linear swaps only')
+        vals=[D(s[k]) for k in ('lot_step','min_lots','base_per_lot','leverage')]
+        if any(not v.is_finite() or v<=0 for v in vals) or not 1<=vals[-1]<=limits.leverage: raise ValueError('specification')
+        specs[i]=Quote(0,D(1),D(1),s['group'],*vals)
+        for r in s['rules']:
+            if r['strategy'] not in ('donchian','ema_trend','pullback','momentum'): raise ValueError('strategy')
+            if r.get('enabled',True): rules.append(Rule(i,r['strategy'],BARS[r['bar']],r.get('priority',0),r.get('parameters',{}),D(r.get('reward','2'))))
+    if not rules: raise ValueError('no enabled rules')
+    return c,capital,limits,specs,rules
+
+class Console:
+    def __init__(self,config,directory):
+        self.config,capital,limits,specs,rules=load(config); p=Path(directory); p.mkdir(parents=True,exist_ok=True)
+        if self.config.get('specifications_verified') is not True: raise ValueError('verify contract specifications before running')
+        self.gate=Gate(); self.runtime=MultiRuntime(p/'state.json',self.gate,capital,self.config['max_positions']); self.runtime.risk.limits=limits
+        self.cycle=PaperCycle(self.runtime,rules,specs,p/'report.json'); self.lock=threading.RLock(); self.report=None; self.error=None; self.token=secrets.token_urlsafe(32)
+    def action(self,action):
+        with self.lock:
+            if action=='pause': self.gate.paused=True
+            elif action=='start':
+                if self.runtime.risk.halted or self.runtime.sim.halted: raise ValueError('halted; operator reconciliation required')
+                self.gate.paused=False
+            elif action=='emergency':
+                self.gate.paused=True; self.runtime.risk.halted=True
+                for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
+                self.runtime.persist()
+            else: raise ValueError('unknown action')
+    def step(self):
+        with self.lock:
+            try: self.report=self.cycle.step(); self.error=None
+            except Exception as e:
+                self.gate.paused=True; self.runtime.risk.halted=True; self.error=type(e).__name__
+    def snapshot(self):
+        with self.lock:
+            r=self.runtime
+            return dict(mode='offline_paper',paused=self.gate.paused,halted=r.risk.halted or r.sim.halted,report=self.report,error=self.error,account=r.account(),peak=r.peak,positions={i:dict(quantity=p.quantity,entry=p.entry,mark=r.marks.get(i),**r.meta.get(i,{})) for i,p in r.ledger.positions.items() if p.quantity},fills=[vars(f) for f in r.sim.fills[-100:]],config=self.config)
+    def worker(self):
+        while True: self.step(); time.sleep(self.config['interval'])
+
+def handler(console):
+    class Handler(BaseHTTPRequestHandler):
+        def send(self,status,body,kind='text/html; charset=utf-8'):
+            self.send_response(status); self.send_header('Content-Type',kind); self.send_header('Cache-Control','no-store'); self.send_header('Content-Security-Policy',"default-src 'none'; form-action 'self'; frame-ancestors 'none'"); self.end_headers(); self.wfile.write(body.encode())
+        def valid_host(self): return self.headers.get('Host')==f'127.0.0.1:{self.server.server_port}'
+        def do_GET(self):
+            if not self.valid_host(): return self.send(403,'Forbidden')
+            if self.path!='/': return self.send(404,'Not found')
+            s=console.snapshot(); esc=lambda x:html.escape(json.dumps(x,default=str,indent=2,ensure_ascii=False))
+            buttons=''.join(f'<button name="action" value="{a}">{b}</button>' for a,b in [('start','Start entries'),('pause','Pause entries'),('emergency','Emergency: close on future quotes')])
+            self.send(200,'<!doctype html><meta charset=utf-8><title>OKX Paper</title><h1>OKX Paper — simulation only</h1><form method=post><input type=hidden name=token value="'+console.token+'">'+buttons+'</form><p>Refresh page for current state. Configuration changes require restart and reconciliation.</p>'+''.join('<h2>'+html.escape(k)+'</h2><pre>'+esc(v)+'</pre>' for k,v in s.items()))
+        def do_POST(self):
+            from urllib.parse import parse_qs
+            if not self.valid_host() or self.path!='/': return self.send(403,'Forbidden')
+            try:
+                n=int(self.headers.get('Content-Length','0'))
+                if not 0<n<=4096: raise ValueError('length')
+                d=parse_qs(self.rfile.read(n).decode(),strict_parsing=True)
+                if not secrets.compare_digest(d['token'][0],console.token): return self.send(403,'Forbidden')
+                console.action(d['action'][0])
+            except (ValueError,KeyError): return self.send(400,'Rejected')
+            self.send_response(303); self.send_header('Location','/'); self.end_headers()
+    return Handler
+
+def main():
+    p=argparse.ArgumentParser(); p.add_argument('--config',required=True); p.add_argument('--directory',default='paper_state'); p.add_argument('--port',type=int,default=8765); p.add_argument('--validate',action='store_true'); a=p.parse_args()
+    if a.validate: load(a.config); print('Configuration valid (not exchange verified)'); return
+    c=Console(a.config,a.directory); server=ThreadingHTTPServer(('127.0.0.1',a.port),handler(c)); threading.Thread(target=c.worker,daemon=True).start(); print(f'http://127.0.0.1:{a.port}',flush=True); server.serve_forever()
+if __name__=='__main__': main()
