@@ -52,6 +52,22 @@ class MultiRuntime(ContinuousRuntime):
                 self.marks[request.instrument]=request.price; self.persist(); return d
             except Exception:
                 self.sim.halt(); self.risk.halted=True; raise
+    def apply_signal(self,instrument,side,now):
+        """Cancel incompatible entry and request exit; never reverse in one scan."""
+        with self.lock:
+            m=self.meta.get(instrument)
+            if not m: return False
+            entry=self.sim.orders[m['entry']]
+            if side==entry.side: return True
+            self.sim.cancel(entry.id)
+            p=self.ledger.positions.get(instrument,Position())
+            if p.quantity and not m['exit']:
+                key='exit:'+entry.id
+                self.sim.submit(Order(key,instrument,-1 if p.quantity>0 else 1,abs(p.quantity),now))
+                m['exit']=key
+            self.persist()
+            return True
+
     def tick(self,instrument,t,bid,ask,available):
         with self.lock:
             if self.sim.halted:
