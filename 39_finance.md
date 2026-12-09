@@ -1,0 +1,1 @@
+Stage 39 partial: standalone Decimal financial primitives, signed funding, simple borrow interest, fee and adverse execution price, isolated scenario margin threshold. Not integrated into runtime/backtest; no exchange tier, funding schedule, compounding or liquidation validation. Synthetic tests only.
