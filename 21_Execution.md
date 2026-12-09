@@ -1,0 +1,2 @@
+# Local execution simulator
+Models market and limit orders against explicit bid/ask and available quantity events. Deterministic FIFO by submission timestamp then ID, shared per-instrument liquidity, partial fills, cancellation, latency, fees and latched halt. No fill on submission timestamp. No exchange requests. Quantity is base units; no contract conversions, liquidation, order-book queue modelling or position/account reconciliation. Independent module; not wired into portfolio Risk Engine or demo trading. Tests are synthetic.
