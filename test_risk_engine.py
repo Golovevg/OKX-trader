@@ -1,0 +1,36 @@
+import unittest
+from dataclasses import replace
+from decimal import Decimal as D
+from risk_engine import *
+class RiskTests(unittest.TestCase):
+ def setUp(self):
+  self.e=RiskEngine(); self.s=Snapshot(D(100),D(100),D(100),1000,True,True,True)
+  self.r=Request('a','BTC','crypto',1,D(100),D(95),D('.01'),D('.01'),D(1),D(3),D('.001'),D('.001'),1000)
+ def reserve(self,s=None,r=None): return self.e.reserve(s or self.s,r or self.r,1000)
+ def test_sizing(self):
+  d=self.reserve(); self.assertTrue(d.accepted); self.assertEqual(d.lots,D('.09')); self.assertLessEqual(self.e.pending['a'].risk,D('.5'))
+ def test_short(self): self.assertTrue(self.reserve(r=replace(self.r,side=-1,stop=D(105))).accepted)
+ def test_drawdown_latched(self):
+  self.assertEqual(self.reserve(replace(self.s,equity=D(85))).reason,'drawdown'); self.assertEqual(self.reserve().reason,'halted')
+ def test_stale(self): self.assertEqual(self.reserve(r=replace(self.r,quote_ms=-20000)).reason,'stale')
+ def test_future(self): self.assertEqual(self.reserve(r=replace(self.r,quote_ms=1001)).reason,'stale')
+ def test_unsafe(self):
+  for field in ('connected','reconciled','stops_confirmed'): self.assertFalse(self.reserve(replace(self.s,**{field:False})).accepted)
+ def test_leverage(self): self.assertFalse(self.reserve(r=replace(self.r,leverage=D(11))).accepted)
+ def test_minimum(self): self.assertFalse(self.reserve(r=replace(self.r,min_lots=D(1))).accepted)
+ def test_margin(self): self.assertFalse(self.reserve(replace(self.s,free_margin=D(0))).accepted)
+ def test_duplicate(self):
+  self.reserve(); self.assertFalse(self.reserve().accepted); self.e.resolve('a',exchange_confirmed=True); self.assertFalse(self.reserve().accepted)
+ def test_pending_group(self):
+  for i in range(2): self.assertTrue(self.reserve(r=replace(self.r,id=str(i),instrument=str(i))).accepted)
+  self.assertFalse(self.reserve(r=replace(self.r,id='z',instrument='z')).accepted)
+ def test_total(self):
+  for i in range(4): self.assertTrue(self.reserve(r=replace(self.r,id=str(i),instrument=str(i),group=str(i))).accepted)
+  self.assertFalse(self.reserve(r=replace(self.r,id='z',instrument='z',group='z',min_lots=D('.05'))).accepted)
+ def test_nan(self): self.assertFalse(self.reserve(r=replace(self.r,price=D('NaN'))).accepted)
+ def test_resolution(self):
+  self.reserve(); self.assertRaises(ValueError,self.e.resolve,'a',exchange_confirmed=False); self.assertIn('a',self.e.pending)
+ def test_overlap(self):
+  self.reserve(); self.assertEqual(self.reserve(replace(self.s,exposures=(self.e.pending['a'],)),replace(self.r,id='b')).reason,'reservation_reconciliation_required')
+ def test_no_add(self):
+  self.reserve(); self.assertEqual(self.reserve(r=replace(self.r,id='b')).reason,'instrument_already_exposed')
