@@ -1,0 +1,2 @@
+# Read-only analyst
+Run `python analyst.py --result logs/research.json` after scenario research. LocalRules is a deterministic offline baseline, not an LLM. Provider protocol allows future trusted implementations; only six summary metrics are passed. Provider results must be bounded advisory text, never orders or parameter updates. No network, credentials or automatic application. Arbitrary Python provider implementations are trusted code, not sandboxed. Independent model integration and validation remain outstanding.
