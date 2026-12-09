@@ -1,0 +1,2 @@
+Offline coordinator: Runtime(path, StateStore(connection)). Single writer only. Uses risk reservations, bounded simulated entry orders, checkpoint persistence and database pause gate. First fill halts all execution because no position ledger or stop executor exists. Restart always halts; no resume API. Database status is polled, not transactionally coupled to local checkpoint. Tests use a fake store; PostgreSQL, Streamlit and macOS integration are not verified. No live or demo exchange calls.
+Run: python -m unittest discover -v
