@@ -1,0 +1,2 @@
+# Telegram monitor — offline router
+Read-only commands /status, /health, /stats and /help. Requires an allowlisted numeric user ID and a matching private chat ID. No bot token, networking, polling, outbound delivery or trading commands. Metrics are allowlisted finite numbers; credentials are not displayed. Health only reports the availability of the supplied research state, not independent checks. Future transport must verify Telegram updates, persist update offsets and enforce timeouts; real monitoring and alerts need integration. Tests use synthetic messages.
