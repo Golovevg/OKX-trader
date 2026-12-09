@@ -1,0 +1,27 @@
+test_borrow (test_backtest.BacktestTests.test_borrow) ... ok
+test_costs (test_backtest.BacktestTests.test_costs) ... ok
+test_drawdown (test_backtest.BacktestTests.test_drawdown) ... ok
+test_funding_short (test_backtest.BacktestTests.test_funding_short) ... ok
+test_gap (test_backtest.BacktestTests.test_gap) ... ok
+test_last_signal (test_backtest.BacktestTests.test_last_signal) ... ok
+test_missing (test_backtest.BacktestTests.test_missing) ... ok
+test_next_open (test_backtest.BacktestTests.test_next_open) ... ok
+test_short (test_backtest.BacktestTests.test_short) ... ok
+test_stop_no_reentry (test_backtest.BacktestTests.test_stop_no_reentry) ... ok
+test_strategy_integration (test_backtest.BacktestTests.test_strategy_integration) ... ok
+test_invalid (test_okx_data.Tests.test_invalid) ... ok
+test_pages (test_okx_data.Tests.test_pages) ... ok
+test_stalled (test_okx_data.Tests.test_stalled) ... ok
+test_unconfirmed (test_okx_data.Tests.test_unconfirmed) ... ok
+test_bad (test_strategies.Tests.test_bad) ... ok
+test_duplicate (test_strategies.Tests.test_duplicate) ... ok
+test_flat (test_strategies.Tests.test_flat) ... ok
+test_prefix (test_strategies.Tests.test_prefix) ... ok
+test_pullback (test_strategies.Tests.test_pullback) ... ok
+test_trends (test_strategies.Tests.test_trends) ... ok
+test_warmup (test_strategies.Tests.test_warmup) ... ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 0.024s
+
+OK
