@@ -1,0 +1,10 @@
+[
+ {"strategy":"donchian","params":{"entry":20,"exit":10}},
+ {"strategy":"donchian","params":{"entry":40,"exit":20}},
+ {"strategy":"ema_trend","params":{"fast":20,"slow":100}},
+ {"strategy":"ema_trend","params":{"fast":50,"slow":200}},
+ {"strategy":"pullback","params":{"fast":20,"slow":100}},
+ {"strategy":"pullback","params":{"fast":50,"slow":200}},
+ {"strategy":"momentum","params":{"lookback":30}},
+ {"strategy":"momentum","params":{"lookback":60}}
+]
