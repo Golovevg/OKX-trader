@@ -1,0 +1,7 @@
+# Архитектура v0.1
+Python (версии после проверки macOS), Polars/NumPy/Numba, Parquet для свечей и исторических данных, PostgreSQL для конфигураций, ордеров, аудита и результатов, Streamlit/Plotly, launchd, Keychain. OKX REST и WebSocket. GitHub private. Не хранить секреты в Git/Drive/логах; торговые ключи без вывода средств. Проверить доступность API по региону и типу аккаунта.
+
+Поток: OKX -> collector -> validator -> Parquet -> backtest/optimizer -> версионированный реестр проверенных конфигураций -> approval -> strategy engine -> risk engine -> execution -> OKX. Execution сверяет позиции/ордера с биржей и пишет журнал. Risk engine независим от выбора стратегии; отказ по умолчанию при неполном состоянии. AI читает только агрегированные результаты. Web/Telegram обращаются к авторизованному управляющему слою, не напрямую к ключам. System monitor отдельный процесс; внешний heartbeat — отдельная зависимость. Установить ограниченные права доступа, локальный web по умолчанию; удаленный доступ через защищенный канал.
+
+## Модули
+config, data, strategies/{donchian,ema_trend,pullback,momentum}, backtest, optimization, risk, execution, dashboard, telegram, analytics, ai, monitoring, tests, logs. Разделить demo/live ключи и состояния. Стратегия возвращает сигнал, не выставляет ордер. Исполнение должно учитывать частичные исполнения, повтор запросов, округление, mark price, стопы, funding, маржу, liquidation buffer, восстановление после сбоя. Не запускать live при отсутствующем защитном ордере или непроверенной конфигурации.
