@@ -1,0 +1,43 @@
+test_borrow (test_backtest.BacktestTests.test_borrow) ... ok
+test_costs (test_backtest.BacktestTests.test_costs) ... ok
+test_drawdown (test_backtest.BacktestTests.test_drawdown) ... ok
+test_funding_short (test_backtest.BacktestTests.test_funding_short) ... ok
+test_gap (test_backtest.BacktestTests.test_gap) ... ok
+test_last_signal (test_backtest.BacktestTests.test_last_signal) ... ok
+test_missing (test_backtest.BacktestTests.test_missing) ... ok
+test_next_open (test_backtest.BacktestTests.test_next_open) ... ok
+test_short (test_backtest.BacktestTests.test_short) ... ok
+test_stop_no_reentry (test_backtest.BacktestTests.test_stop_no_reentry) ... ok
+test_strategy_integration (test_backtest.BacktestTests.test_strategy_integration) ... ok
+test_invalid (test_okx_data.Tests.test_invalid) ... ok
+test_pages (test_okx_data.Tests.test_pages) ... ok
+test_stalled (test_okx_data.Tests.test_stalled) ... ok
+test_unconfirmed (test_okx_data.Tests.test_unconfirmed) ... ok
+test_drawdown_latched (test_risk_engine.RiskTests.test_drawdown_latched) ... ok
+test_duplicate (test_risk_engine.RiskTests.test_duplicate) ... ok
+test_future (test_risk_engine.RiskTests.test_future) ... ok
+test_leverage (test_risk_engine.RiskTests.test_leverage) ... ok
+test_margin (test_risk_engine.RiskTests.test_margin) ... ok
+test_minimum (test_risk_engine.RiskTests.test_minimum) ... ok
+test_nan (test_risk_engine.RiskTests.test_nan) ... ok
+test_no_add (test_risk_engine.RiskTests.test_no_add) ... ok
+test_overlap (test_risk_engine.RiskTests.test_overlap) ... ok
+test_pending_group (test_risk_engine.RiskTests.test_pending_group) ... ok
+test_resolution (test_risk_engine.RiskTests.test_resolution) ... ok
+test_short (test_risk_engine.RiskTests.test_short) ... ok
+test_sizing (test_risk_engine.RiskTests.test_sizing) ... ok
+test_stale (test_risk_engine.RiskTests.test_stale) ... ok
+test_total (test_risk_engine.RiskTests.test_total) ... ok
+test_unsafe (test_risk_engine.RiskTests.test_unsafe) ... ok
+test_bad (test_strategies.Tests.test_bad) ... ok
+test_duplicate (test_strategies.Tests.test_duplicate) ... ok
+test_flat (test_strategies.Tests.test_flat) ... ok
+test_prefix (test_strategies.Tests.test_prefix) ... ok
+test_pullback (test_strategies.Tests.test_pullback) ... ok
+test_trends (test_strategies.Tests.test_trends) ... ok
+test_warmup (test_strategies.Tests.test_warmup) ... ok
+
+----------------------------------------------------------------------
+Ran 38 tests in 0.027s
+
+OK
