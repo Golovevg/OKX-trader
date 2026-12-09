@@ -1,0 +1,16 @@
+2026-12-09 — reconciliation audit
+Initial partial Drive restore: 164 tests, 3 failures, 7 errors. Full restore and canonical aliases matched to GitHub blob SHA:
+ebceed3b3bfe895aa9154a0286d1c1d5ecdb5611
+a2b47a84a6df026f3387ec538b67c22dfb15e775
+26fc52ab596a9e253feff8bc606092db2e9d82d6
+b0d4d192c974a75efe735ab1780a6eaba57e157d
+127.0.0.1 - - [09/Dec/2026 12:02:05] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [09/Dec/2026 12:02:05] "GET /settings HTTP/1.1" 200 -
+127.0.0.1 - - [09/Dec/2026 12:02:05] "POST /settings HTTP/1.1" 403 -
+127.0.0.1 - - [09/Dec/2026 12:02:06] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [09/Dec/2026 12:02:06] "POST / HTTP/1.1" 403 -
+----------------------------------------------------------------------
+Ran 209 tests in 2.340s
+
+OK
+Offline synthetic tests only; no live orders or API credentials. Four canonical files match GitHub; other files not independently hash-matched.
