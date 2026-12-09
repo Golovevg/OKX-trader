@@ -1,0 +1,77 @@
+"""Local paper administration; PostgreSQL archive is mandatory for new entries."""
+import argparse, html, json, os, secrets, threading
+from pathlib import Path
+from urllib.parse import parse_qs
+from http.server import ThreadingHTTPServer
+from paper_dashboard import Dashboard, dashboard_handler
+from paper_config_manager import ConfigManager
+from paper_settings import Archive
+from okx_data import public_get
+from recovery import atomic_write, canonical
+
+class Admin(Dashboard):
+    def __init__(self, config, directory, archive, get=public_get):
+        super().__init__(config,directory)
+        self.archive=archive; self.db_ok=False
+        self.manager=ConfigManager(self,config,archive,get)
+        self.journal=Path(directory)/'pending_events.json'
+        self.pending=json.loads(self.journal.read_text()) if self.journal.exists() else []
+        self.audit_offset=0
+    def flush(self):
+        for kind,payload in self.pending: self.archive.record(kind,payload)
+        atomic_write(self.journal,canonical([])); self.pending=[]
+    def collect(self):
+        r=self.runtime; audit=self.cycle.scanner.audit
+        events=[('fill',json.loads(json.dumps(dict(fill=vars(f),order=vars(r.sim.orders[f.order_id])),default=str))) for f in r.sim.fills]
+        events.extend(('decision',dict(index=i,decision=a)) for i,a in enumerate(audit) if i>=self.audit_offset)
+        self.pending.extend(events); atomic_write(self.journal,canonical(self.pending)); self.audit_offset=len(audit)
+    def step(self):
+        with self.lock:
+            try:
+                self.flush(); self.archive.record('health',{'mode':'offline_paper'}); self.db_ok=True
+            except Exception:
+                self.db_ok=False; self.gate.paused=True
+            super().step()
+            try:
+                self.collect(); self.flush()
+            except Exception:
+                self.db_ok=False; self.gate.paused=True
+    def action(self,action):
+        with self.lock:
+            if action=='start' and not self.db_ok: raise ValueError('archive unavailable')
+            super().action(action)
+    def snapshot(self):
+        with self.lock:
+            s=super().snapshot(); s['db_ok']=self.db_ok; return s
+
+def admin_handler(console):
+    class Handler(dashboard_handler(console)):
+        def do_GET(self):
+            if self.path!='/settings': return super().do_GET()
+            if not self.valid_host(): return self.send(403,'Forbidden')
+            s=console.snapshot(); esc=html.escape
+            self.send(200,'<h1>Paper settings</h1><p>Archive healthy: '+str(s['db_ok'])+'</p><form method=post><input type=hidden name=token value="'+esc(console.token)+'"><textarea name=config rows=30 cols=90>'+esc(json.dumps(s['config'],indent=2))+'</textarea><button name=action value=apply>Apply</button></form><form method=post><input type=hidden name=token value="'+esc(console.token)+'"><input name=version required><button name=action value=rollback>Rollback</button></form><a href="/">Dashboard</a>')
+        def do_POST(self):
+            if self.path!='/settings': return super().do_POST()
+            if not self.valid_host(): return self.send(403,'Forbidden')
+            try:
+                n=int(self.headers.get('Content-Length','0'))
+                if not 0<n<=131072: raise ValueError('length')
+                d=parse_qs(self.rfile.read(n).decode(),strict_parsing=True)
+                if not secrets.compare_digest(d['token'][0],console.token): return self.send(403,'Forbidden')
+                with console.lock:
+                    if not console.db_ok: raise ValueError('archive unavailable')
+                    if d['action']==['apply']: key=console.manager.apply(json.loads(d['config'][0]))
+                    elif d['action']==['rollback']: key=console.manager.rollback(d['version'][0])
+                    else: raise ValueError('action')
+                self.send(200,'Previous version: '+html.escape(key)+' <a href="/settings">Settings</a>')
+            except Exception: self.send(400,'Configuration rejected')
+    return Handler
+
+def main():
+    import psycopg
+    p=argparse.ArgumentParser(); p.add_argument('--config',required=True); p.add_argument('--directory',default='paper_state'); p.add_argument('--port',type=int,default=8765); a=p.parse_args()
+    with psycopg.connect(os.environ['PAPER_DATABASE_DSN'],connect_timeout=5,options='-c statement_timeout=5000') as conn:
+        archive=Archive(conn); archive.migrate(); c=Admin(a.config,a.directory,archive)
+        threading.Thread(target=c.worker,daemon=True).start(); ThreadingHTTPServer(('127.0.0.1',a.port),admin_handler(c)).serve_forever()
+if __name__=='__main__': main()
