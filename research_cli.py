@@ -1,0 +1,89 @@
+"""Offline portfolio research from an explicit, hashed input manifest."""
+import argparse
+import csv
+import hashlib
+import json
+from dataclasses import asdict, is_dataclass
+from decimal import Decimal as D
+from pathlib import Path
+from okx_data import FIELDS, BARS, validate
+from okx_reference import atomic_json, timestamp
+from portfolio import Instrument
+from portfolio_walkforward_v3 import History, run
+from funding_alignment import align_funding
+from risk_engine import Limits
+
+
+def load_json(path):
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def encode(x):
+    if isinstance(x,D): return str(x)
+    if is_dataclass(x): return asdict(x)
+    raise TypeError(type(x).__name__)
+
+
+def research(manifest, output):
+    manifest=Path(manifest).resolve(); output=Path(output).resolve()
+    m=load_json(manifest); root=manifest.parent; hashes={str(manifest):digest(manifest)}
+    if m['mode']!='scenario':
+        raise ValueError('only scenario research supported; no exchange-verified historical specs or mark price')
+    start,end,holdout=(timestamp(m[k]) for k in ('start','end','holdout_start'))
+    step=BARS['5m']
+    if not start<end<=holdout or any(t%step for t in (start,end,holdout)):
+        raise ValueError('pre-holdout range must be aligned; holdout data must not be loaded')
+    def source(name):
+        path=(root/name).resolve(); hashes[str(path)]=digest(path); return path
+    histories={}
+    for name,item in m['instruments'].items():
+        path=source(item['candles'])
+        with path.open(newline='',encoding='utf-8') as f:
+            reader=csv.reader(f)
+            if next(reader,None)!=FIELDS: raise ValueError('invalid candle header')
+            rows=list(reader)
+        if any(len(r)!=9 for r in rows) or not validate(rows,'5m',start,end)['complete']:
+            raise ValueError('incomplete or invalid candle history')
+        s=item['spec']
+        spec=Instrument(s['market'],s['group'],*[D(str(s[k])) for k in ('lot_step','min_lots','base_per_lot','fee','slippage','leverage')])
+        if spec.market=='swap':
+            funding=load_json(source(item['funding']))
+            calendar=load_json(source(item['calendar']))
+            if any(obj['instrument']!=name or obj['start']!=start or obj['end']!=end for obj in (funding,calendar)):
+                raise ValueError('funding/calendar identity or range mismatch')
+            if not calendar.get('source') or not calendar.get('expected_times'):
+                raise ValueError('explicit nonempty calendar and provenance required')
+            carry=align_funding(rows,funding['records'],calendar['expected_times'],name)
+        elif spec.market=='margin':
+            carry=[D(str(item['borrow_per_bar']))]*len(rows)
+        else: raise ValueError('unsupported market')
+        histories[name]=History(spec,rows,carry)
+    candidates=[]
+    for candidate in m['candidates']:
+        c={}
+        for entry in candidate:
+            key=entry['bar'],entry['strategy']
+            if key in c or key[0] not in BARS: raise ValueError('invalid or duplicate strategy')
+            c[key]=entry['params']
+        if not c: raise ValueError('empty candidate')
+        candidates.append(c)
+    settings=m['settings']; limits=Limits(**{k:int(v) if k=='max_age_ms' else D(str(v)) for k,v in m.get('limits',{}).items()})
+    result=run(histories,candidates,train=settings['train'],test=settings['test'],warmup=settings['warmup'],holdout_start=holdout,min_trades=settings.get('min_trades',3),initial=D(str(settings.get('initial','100'))),limits=limits,min_sharpe=1.0)
+    code={p.name:digest(p) for p in sorted(Path(__file__).parent.glob('*.py')) if not p.name.startswith('test_')}
+    if output in map(Path,hashes): raise ValueError('output would overwrite input')
+    payload={'mode':'scenario_only','warnings':['Historical contract specifications unverified','Funding uses candle open instead of mark price','Calendar provenance supplied by operator, not independently verified','No liquidation model; margin borrow is scenario input'], 'inputs_sha256':hashes,'code_sha256':code,'manifest':m,'result':result}
+    atomic_json(output,json.loads(json.dumps(payload,default=encode,allow_nan=False)))
+    return payload
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--manifest',required=True);p.add_argument('--out',required=True);a=p.parse_args()
+    research(a.manifest,a.out)
+    print('Scenario research saved:',a.out)
+
+if __name__=='__main__': main()
