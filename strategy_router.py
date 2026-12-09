@@ -50,13 +50,22 @@ class Scanner:
             if not end <= q.timestamp or now-end >= r.interval_ms: continue
             if any(int(b[0])-int(a[0]) != r.interval_ms for a,b in zip(closed,closed[1:])): continue
             key = (r.instrument,r.strategy,r.interval_ms,s.ts)
-            if key in self.seen or not s.target or s.stop_distance is None: continue
+            if s.target and s.stop_distance is None: continue
             candidates.setdefault(r.instrument,[]).append((r,s,q,key))
         selected = []
         for instrument, items in candidates.items():
-            if len({s.target for r,s,q,k in items}) != 1:
-                self.audit.append((instrument,'conflict')); continue
-            selected.append(min(items,key=lambda x:(-x[0].priority,x[0].strategy,x[0].interval_ms)))
+            if len(items) != sum(r.instrument == instrument for r in self.rules): continue
+            from portfolio import consensus
+            side, distance = consensus([s for r,s,q,k in items])
+            active = [x for x in items if x[1].target == side]
+            if hasattr(self.runtime, 'apply_signal') and self.runtime.apply_signal(instrument, side, now):
+                self.seen.update(k for r,s,q,k in items)
+                continue
+            if not side: continue
+            r,s,q,key = min(active,key=lambda x:(-x[0].priority,x[0].strategy,x[0].interval_ms))
+            if any(k in self.seen for _,_,_,k in items): continue
+            from dataclasses import replace
+            selected.append((r,replace(s,stop_distance=distance),q,key))
         for r,s,q,key in sorted(selected,key=lambda x:(-x[0].priority,x[0].instrument)):
             price = q.ask if s.target == 1 else q.bid
             distance = D(str(s.stop_distance))
@@ -67,5 +76,5 @@ class Scanner:
             request = Request(order_id,r.instrument,q.group,s.target,price,stop,q.lot_step,q.min_lots,q.base_per_lot,q.leverage,self.runtime.sim.fee,D(0),q.timestamp)
             decision = self.runtime.submit(request,target,now)
             self.audit.append((order_id,decision.reason))
-            if decision.accepted: self.seen.add(key)
+            if decision.accepted: self.seen.update(k for _,_,_,k in candidates[r.instrument])
         return list(self.audit)
