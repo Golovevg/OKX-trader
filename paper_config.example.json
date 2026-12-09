@@ -1,0 +1,75 @@
+{
+  "mode": "offline_paper",
+  "capital": "10000",
+  "max_positions": 10,
+  "interval": 5,
+  "limits": {
+    "risk": ".005",
+    "total_risk": ".02",
+    "leverage": "3",
+    "drawdown": ".15",
+    "group_risk": ".01",
+    "max_age_ms": 15000
+  },
+  "instruments": {
+    "BTC-USDT-SWAP": {
+      "group": "crypto",
+      "lot_step": "1",
+      "min_lots": "1",
+      "base_per_lot": "0.01",
+      "leverage": "1",
+      "rules": [
+        {
+          "strategy": "donchian",
+          "bar": "15m",
+          "enabled": true
+        },
+        {
+          "strategy": "ema_trend",
+          "bar": "15m",
+          "enabled": true
+        },
+        {
+          "strategy": "pullback",
+          "bar": "15m",
+          "enabled": true
+        },
+        {
+          "strategy": "momentum",
+          "bar": "15m",
+          "enabled": true
+        }
+      ]
+    },
+    "ETH-USDT-SWAP": {
+      "group": "crypto",
+      "lot_step": "1",
+      "min_lots": "1",
+      "base_per_lot": "0.01",
+      "leverage": "1",
+      "rules": [
+        {
+          "strategy": "donchian",
+          "bar": "15m",
+          "enabled": true
+        },
+        {
+          "strategy": "ema_trend",
+          "bar": "15m",
+          "enabled": true
+        },
+        {
+          "strategy": "pullback",
+          "bar": "15m",
+          "enabled": true
+        },
+        {
+          "strategy": "momentum",
+          "bar": "15m",
+          "enabled": true
+        }
+      ]
+    }
+  },
+  "specifications_verified": false
+}
