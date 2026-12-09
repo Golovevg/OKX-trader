@@ -1,0 +1,9 @@
+test_invalid (test_okx_data.Tests.test_invalid) ... ok
+test_pages (test_okx_data.Tests.test_pages) ... ok
+test_stalled (test_okx_data.Tests.test_stalled) ... ok
+test_unconfirmed (test_okx_data.Tests.test_unconfirmed) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.001s
+
+OK
