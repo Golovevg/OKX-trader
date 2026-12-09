@@ -1,13 +1,14 @@
 """Offline multi-instrument coordinator, single writer, fail-closed recovery."""
 from continuous_runtime import *
 from risk_engine import Exposure
+from financial_model import funding
 
 class MultiRuntime(ContinuousRuntime):
     def __init__(self,path,store,capital,max_positions=10):
         if type(max_positions) is not int or max_positions<1: raise ValueError('max_positions')
         self.path=Path(path); self.store=store; self.lock=RLock(); self.max_positions=max_positions
         self.risk=RiskEngine(); self.sim=ExecutionSimulator(); self.ledger=Ledger(capital)
-        self.meta={}; self.marks={}; self.peak=capital; self.recovered=False
+        self.cash_events={}; self.meta={}; self.marks={}; self.peak=capital; self.recovered=False
         backup=self.path.with_name(self.path.name+'.bak')
         if self.path.exists() or backup.exists():
             for p in (self.path,backup):
@@ -17,6 +18,9 @@ class MultiRuntime(ContinuousRuntime):
                     marks={k:D(v) for k,v in s['marks'].items()}; meta=s['meta']; peak=D(s['peak'])
                     if any(v.quantity and k not in meta for k,v in ledger.positions.items()): raise ValueError('missing metadata')
                     ledger.account(marks,{k:D(v['leverage']) for k,v in meta.items()})
+                    events=s.get('cash_events',{})
+                    if not isinstance(events,dict) or any(not D(v['amount']).is_finite() for v in events.values()): raise ValueError('cash events')
+                    self.cash_events=events
                     self.sim=sim; self.ledger=ledger; self.meta=meta; self.marks=marks; self.peak=peak; self.recovered=True; self.risk.halted=True; break
                 except (OSError,ValueError,KeyError,TypeError,ArithmeticError): continue
             else: raise ValueError('no valid checkpoint')
@@ -29,7 +33,7 @@ class MultiRuntime(ContinuousRuntime):
         if s['version']!=1 or hashlib.sha256(canonical(s)).hexdigest()!=e['sha256']: raise ValueError('checksum')
         return s
     def persist(self):
-        s=dict(version=1,capital=str(self.ledger.capital),sim=encode(self.sim).decode(),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
+        s=dict(version=1,cash_events=self.cash_events,capital=str(self.ledger.capital),sim=encode(self.sim).decode(),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
         try:
             if self.path.exists():
                 self.read(self.path); atomic_write(self.path.with_name(self.path.name+'.bak'),self.path.read_bytes())
@@ -37,7 +41,28 @@ class MultiRuntime(ContinuousRuntime):
         except Exception:
             self.sim.halt(); self.risk.halted=True; raise
     def account(self):
-        return self.ledger.account(self.marks,{k:D(v['leverage']) for k,v in self.meta.items()})
+        a=self.ledger.account(self.marks,{k:D(v['leverage']) for k,v in self.meta.items()})
+        cash=sum((D(v['amount']) for v in self.cash_events.values()),D(0))
+        a['cash_adjustments']=cash; a['equity']+=cash; a['free_margin']+=cash
+        return a
+    def accrue_funding(self,instrument,t,mark,rate):
+        """Explicit settlement event; must arrive before subsequent fills."""
+        with self.lock:
+            if type(t) is not int or t<0: raise ValueError('timestamp')
+            key=f'funding:{instrument}:{t}'
+            payload=dict(mark=str(mark),rate=str(rate))
+            if key in self.cash_events:
+                if self.cash_events[key]['inputs']!=payload: raise ValueError('conflicting settlement')
+                return False
+            if t<self.sim.last.get(instrument,-1): raise ValueError('late settlement')
+            p=self.ledger.positions.get(instrument,Position())
+            amount=funding(p.quantity,mark,rate)
+            self.cash_events[key]=dict(inputs=payload,amount=str(amount))
+            a=self.account(); self.peak=max(self.peak,a['equity'])
+            if a['equity']<=self.peak*(1-self.risk.limits.drawdown) or a['free_margin']<0:
+                self.risk.halted=True
+                for m in self.meta.values(): self.sim.cancel(m['entry'])
+            self.persist(); return True
     def submit(self,request,target,now):
         with self.lock:
             if not self.ready() or len(self.meta)>=self.max_positions or request.instrument in self.meta: return Decision(False,'busy_or_halted')
