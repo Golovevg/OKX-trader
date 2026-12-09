@@ -20,6 +20,8 @@ class MultiRuntime(ContinuousRuntime):
                     self.sim=sim; self.ledger=ledger; self.meta=meta; self.marks=marks; self.peak=peak; self.recovered=True; self.risk.halted=True; break
                 except (OSError,ValueError,KeyError,TypeError,ArithmeticError): continue
             else: raise ValueError('no valid checkpoint')
+            # Repair primary without replacing the last valid backup.
+            if p==backup: atomic_write(self.path,backup.read_bytes())
         else: self.persist()
     @staticmethod
     def read(path):
@@ -52,23 +54,32 @@ class MultiRuntime(ContinuousRuntime):
                 self.sim.halt(); self.risk.halted=True; raise
     def tick(self,instrument,t,bid,ask,available):
         with self.lock:
-            if self.sim.halted: return []
+            if self.sim.halted:
+                if not self.recovered: return []
+                # Decoder cancelled all orders. Only protective liquidation is allowed.
+                self.risk.halted=True
+                self.sim.halted=False
+                self.recovered=False
             try:
                 status=self.store.status()
                 if status['mode']!='research': self.sim.halt(); self.risk.halted=True; return []
                 if status['paused'] or self.risk.halted:
                     for m in self.meta.values(): self.sim.cancel(m['entry'])
                 m=self.meta.get(instrument); p=self.ledger.positions.get(instrument,Position())
-                if m and p.quantity and not m['exit']:
+                if m and p.quantity and (not m['exit'] or self.sim.orders[m['exit']].status=='cancelled'):
                     stop,target=D(m['stop']),D(m['target']); trigger=(bid<=stop or bid>=target) if p.quantity>0 else (ask>=stop or ask<=target)
                     if trigger or self.risk.halted:
-                        self.sim.cancel(m['entry']); m['exit']='exit:'+m['entry']; self.sim.submit(Order(m['exit'],instrument,-1 if p.quantity>0 else 1,abs(p.quantity),t))
+                        self.sim.cancel(m['entry']); base='exit:'+m['entry']; key=base; n=0
+                        while key in self.sim.orders:
+                            n+=1; key=base+':'+str(n)
+                        m['exit']=key; self.sim.submit(Order(m['exit'],instrument,-1 if p.quantity>0 else 1,abs(p.quantity),t))
                 fills=self.sim.tick(instrument,t,bid,ask,available)
                 for f in fills: self.ledger.apply(self.sim.orders[f.order_id],f)
                 if m:
                     p=self.ledger.positions.get(instrument,Position()); self.marks[instrument]=bid if p.quantity>=0 else ask
                     if not p.quantity and self.sim.orders[m['entry']].status in ('filled','cancelled'):
-                        self.risk.resolve(m['entry'],exchange_confirmed=True); del self.meta[instrument]; del self.marks[instrument]
+                        if m['entry'] in self.risk.pending: self.risk.resolve(m['entry'],exchange_confirmed=True)
+                        del self.meta[instrument]; del self.marks[instrument]
                 a=self.account(); self.peak=max(self.peak,a['equity'])
                 if a['equity']<=self.peak*(1-self.risk.limits.drawdown) or a['free_margin']<0:
                     self.risk.halted=True
