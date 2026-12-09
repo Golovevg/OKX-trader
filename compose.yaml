@@ -1,0 +1,47 @@
+name: okx-trader
+x-common: &common
+  image: okx-trader:0.2.1
+  build:
+    context: .
+    dockerfile: Dockerfile
+  platform: linux/amd64
+  user: "${OKX_UID:-10001}:${OKX_GID:-10001}"
+  working_dir: /work
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,size=128m
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  volumes:
+    - type: bind
+      source: ./workspace
+      target: /work
+      bind:
+        create_host_path: false
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+services:
+  research:
+    <<: *common
+    command: ["/app/research_cli.py", "--help"]
+    restart: "no"
+  paper:
+    <<: *common
+    profiles: ["paper"]
+    command: ["/app/docker_paper.py", "--config", "/work/config/paper_config.json", "--directory", "/work/paper_state"]
+    ports:
+      - "127.0.0.1:8765:8765"
+    restart: "on-failure:3"
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/', timeout=5).close()"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 15s

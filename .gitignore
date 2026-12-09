@@ -14,3 +14,5 @@ config-*.json
 *.sqlite3
 *.sqlite-wal
 *.sqlite-shm
+
+workspace/

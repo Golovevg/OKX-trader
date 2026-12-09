@@ -1,4 +1,4 @@
-# OKX-trader v0.2.0
+# OKX-trader v0.2.1
 
 Unified research and local paper-simulation release. Python 3.11+. Intended target: Intel Mac mini, macOS, 16 GB RAM. No real trading, exchange trading keys or private order requests. This is not a production or profitability-certified release.
 
@@ -52,3 +52,10 @@ The separate `paper_admin.py` interface requires a running PostgreSQL instance, 
 The release includes all 79 Python files from the reconciled baseline, including historical compatibility modules and regression tests. The seven intermediate duplicate/older Python copies on Drive are intentionally excluded: the current canonical modules contain their later changes. Historical audit reports remain for provenance and are not current status reports. The root duplicate CI YAML has been removed; the workflow under `.github/workflows/` remains.
 
 Actual market data, historical contract specifications, mark-price and liquidation modelling, final holdout validation, complete funding/borrow reconciliation, PostgreSQL, actual macOS deployment, networked demo and sustained paper acceptance remain to be verified or completed. Test success does not establish trading profitability or guarantee a drawdown limit. Real trading remains disabled.
+
+## Docker deployment (Intel Mac mini)
+
+The v0.2.1 release adds a Linux/amd64 Dockerfile and Compose configuration. See
+[41_Docker.md](41_Docker.md) for the exact build, test, public-data download,
+research and opt-in paper dashboard commands. Docker is not required for the
+native installation above. Docker image build/run must be verified on the Mac.

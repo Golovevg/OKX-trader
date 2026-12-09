@@ -1,0 +1,13 @@
+FROM python:3.12-slim
+LABEL org.opencontainers.image.title="OKX-trader" \
+      org.opencontainers.image.version="0.2.1"
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
+WORKDIR /app
+RUN mkdir -p /work && chown 10001:10001 /work
+COPY --chown=10001:10001 . /app
+USER 10001:10001
+# Offline regression suite; build fails if any test fails.
+RUN python -m unittest discover -q
+WORKDIR /work
+ENTRYPOINT ["python"]
+CMD ["--version"]
