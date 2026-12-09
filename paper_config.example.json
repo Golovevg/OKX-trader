@@ -1,6 +1,6 @@
 {
   "mode": "offline_paper",
-  "capital": "10000",
+  "capital": "100",
   "max_positions": 10,
   "interval": 5,
   "limits": {
