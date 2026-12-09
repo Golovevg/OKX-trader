@@ -1,0 +1,24 @@
+import unittest
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from decimal import Decimal as D
+from multi_runtime import MultiRuntime
+from risk_engine import Request
+class Store:
+    paused=False
+    def status(self): return dict(mode='research',paused=self.paused)
+class MultiTests(unittest.TestCase):
+    def setUp(self):
+        t=TemporaryDirectory(); self.addCleanup(t.cleanup); self.p=Path(t.name)/'state'; self.store=Store(); self.r=MultiRuntime(self.p,self.store,D(10000))
+    def req(self,i,side=1): return Request(i,i,'crypto',side,D(100),D(100-10*side),D(1),D(1),D(1),D(1),D('.0005'),D(0),0)
+    def enter(self):
+        self.assertTrue(self.r.submit(self.req('BTC'),D(120),0).accepted)
+        self.assertTrue(self.r.submit(self.req('ETH',-1),D(80),0).accepted)
+        self.r.tick('BTC',1,D(99),D(100),D(100)); self.r.tick('ETH',1,D(100),D(101),D(100))
+    def test_parallel_pause_exit(self):
+        self.enter(); self.assertEqual(len(self.r.meta),2); self.store.paused=True
+        self.r.tick('BTC',2,D(120),D(121),D(100)); self.r.tick('BTC',3,D(119),D(120),D(100)); self.assertNotIn('BTC',self.r.meta); self.assertIn('ETH',self.r.meta)
+    def test_backup(self):
+        self.enter(); self.r.persist(); self.p.write_bytes(b'broken'); r=MultiRuntime(self.p,self.store,D(10000)); self.assertTrue(r.sim.halted); self.assertEqual(r.ledger.positions,self.r.ledger.positions)
+    def test_limit(self):
+        self.r.max_positions=1; self.assertTrue(self.r.submit(self.req('BTC'),D(120),0).accepted); self.assertFalse(self.r.submit(self.req('ETH'),D(120),0).accepted)
