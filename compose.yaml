@@ -1,11 +1,13 @@
 name: okx-trader
 x-common: &common
-  image: okx-trader:0.2.1
+  image: okx-trader:0.2.2
   build:
     context: .
     dockerfile: Dockerfile
   platform: linux/amd64
   user: "${OKX_UID:-10001}:${OKX_GID:-10001}"
+  environment:
+    OKX_API_BASE: "${OKX_API_BASE:-https://openapi.okx.com}"
   working_dir: /work
   init: true
   read_only: true

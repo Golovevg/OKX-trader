@@ -18,4 +18,35 @@ class Tests(unittest.TestCase):
   with self.assertRaises(ValueError):validate([r],'5m',0,S)
  def test_stalled(self):
   with self.assertRaises(RuntimeError):collect('BTC-USDT','5m',0,S,lambda *_:[row(S)])
+class PublicHttpTests(unittest.TestCase):
+ @patch('okx_data.urllib.request.urlopen')
+ def test_headers(self,open_url):
+  from okx_data import public_get
+  import io
+  open_url.return_value=io.BytesIO(b'{"code":"0","data":[1]}')
+  self.assertEqual(public_get('/api/v5/public/time',{},'https://openapi.okx.com'),[1])
+  req=open_url.call_args.args[0]
+  self.assertEqual(req.get_header('User-agent'),'curl/8.0')
+  self.assertEqual(req.get_header('Accept'),'application/json')
+ @patch('okx_data.time.sleep')
+ @patch('okx_data.urllib.request.urlopen')
+ def test_forbidden(self,open_url,sleep):
+  from okx_data import public_get
+  from urllib.error import HTTPError
+  open_url.side_effect=HTTPError('https://openapi.okx.com',403,'Forbidden',{},None)
+  with self.assertRaisesRegex(RuntimeError,'HTTP 403'): public_get('/api/v5/public/time',{})
+  self.assertEqual(open_url.call_count,1)
+  sleep.assert_not_called()
+ @patch('okx_data.time.sleep')
+ @patch('okx_data.urllib.request.urlopen')
+ def test_retry(self,open_url,sleep):
+  from okx_data import public_get
+  from urllib.error import HTTPError
+  import io
+  open_url.side_effect=[HTTPError('https://openapi.okx.com',429,'Rate limit',{'Retry-After':'3'},None),io.BytesIO(b'{"code":"0","data":[]}')]
+  self.assertEqual(public_get('/api/v5/public/time',{}),[])
+  sleep.assert_called_once_with(3)
+ def test_invalid_base(self):
+  from okx_data import public_get
+  with self.assertRaises(ValueError): public_get('/api/v5/public/time',{},'https://example.com')
 if __name__=='__main__':unittest.main()

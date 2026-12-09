@@ -1,4 +1,4 @@
-# Docker deployment — v0.2.1 (Intel Mac mini)
+# Docker deployment — v0.2.2 (Intel Mac mini)
 
 Research and local paper simulation only. No exchange keys or real order API.
 The Docker image contains Python 3.12 and the complete v0.2.0 baseline plus
@@ -10,7 +10,7 @@ Install Docker Desktop for Intel on a supported macOS version and start it.
 Docker Desktop licence: check that your use qualifies for the free tier.
 For an older unsupported macOS version, select a compatible supported runtime
 before proceeding. The Dockerfile targets Linux/amd64 through Compose.
-Run from a clean checkout of the v0.2.1 release or its extracted archive:
+Run from a clean checkout of the v0.2.2 release or its extracted archive:
 
 ```sh
 docker version

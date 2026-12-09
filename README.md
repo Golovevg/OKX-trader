@@ -1,4 +1,4 @@
-# OKX-trader v0.2.1
+# OKX-trader v0.2.2
 
 Unified research and local paper-simulation release. Python 3.11+. Intended target: Intel Mac mini, macOS, 16 GB RAM. No real trading, exchange trading keys or private order requests. This is not a production or profitability-certified release.
 
@@ -55,7 +55,7 @@ Actual market data, historical contract specifications, mark-price and liquidati
 
 ## Docker deployment (Intel Mac mini)
 
-The v0.2.1 release adds a Linux/amd64 Dockerfile and Compose configuration. See
+The v0.2.2 release adds a Linux/amd64 Dockerfile and Compose configuration. See
 [41_Docker.md](41_Docker.md) for the exact build, test, public-data download,
 research and opt-in paper dashboard commands. Docker is not required for the
 native installation above. Docker image build/run must be verified on the Mac.

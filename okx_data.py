@@ -1,22 +1,34 @@
 """Read-only OKX public candle collector. No credentials or order endpoints."""
-import argparse, csv, json, time, urllib.parse, urllib.request, os
+import argparse, csv, json, time, urllib.parse, urllib.request, urllib.error, os
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-BASE='https://www.okx.com'
+BASE=os.environ.get('OKX_API_BASE', 'https://openapi.okx.com').rstrip('/')
+HEADERS={'User-Agent':'curl/8.0','Accept':'application/json'}
 BARS={'5m':300000,'15m':900000,'1H':3600000,'4H':14400000,'1Dutc':86400000}
 FIELDS=['ts','open','high','low','close','vol','volCcy','volCcyQuote','confirm']
 ASSETS=('BTC','ETH','SOL','BNB','XRP','DOT','LINK')
 def public_get(path, params, base=BASE):
+    parsed=urllib.parse.urlsplit(base)
+    if parsed.scheme!='https' or parsed.netloc not in ('openapi.okx.com','www.okx.com','eea.okx.com','us.okx.com') or parsed.path not in ('','/') or parsed.query or parsed.fragment:
+        raise ValueError('invalid OKX HTTPS API base')
     url=base.rstrip('/')+path+'?'+urllib.parse.urlencode(params)
     for i in range(4):
+        delay=2**i
         try:
-            with urllib.request.urlopen(url,timeout=20) as r: payload=json.load(r)
+            request=urllib.request.Request(url,headers=HEADERS)
+            with urllib.request.urlopen(request,timeout=20) as r: payload=json.load(r)
             if payload.get('code')=='0': return payload['data']
             if payload.get('code') not in ('50011','50040'): raise ValueError(payload)
+        except urllib.error.HTTPError as exc:
+            if exc.code==403:
+                raise RuntimeError('OKX HTTP 403: access denied; check API domain and network policy') from exc
+            if exc.code not in (429,500,502,503,504) or i==3: raise
+            retry=exc.headers.get('Retry-After','') if exc.headers else ''
+            if retry.isdigit(): delay=max(delay,min(int(retry),60))
         except (OSError,TimeoutError):
             if i==3: raise
-        time.sleep(2**i)
+        if i<3: time.sleep(delay)
     raise RuntimeError('API retry limit exceeded')
 def collect(inst,bar,start,end,get=public_get):
     if bar not in BARS or start>=end: raise ValueError('invalid range or bar')
