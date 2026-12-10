@@ -49,11 +49,24 @@ class Console:
                 self.runtime.persist()
             else: raise ValueError('unknown action')
             self.report=None  # prior cycle no longer describes current controls
+            self.publish_control_observation()
+    def publish_control_observation(self):
+        try:
+            self.cycle.write_report(self.error)
+        except Exception as exc:
+            self.gate.paused=True; self.runtime.risk.halted=True; self.error=type(exc).__name__
+            for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
+            try: self.runtime.persist()
+            finally: Path(self.cycle.report).unlink(missing_ok=True)
+            raise
     def step(self):
         with self.lock:
             try: self.report=self.cycle.step(); self.error=None
             except Exception as e:
                 self.gate.paused=True; self.runtime.risk.halted=True; self.report=None; self.error=type(e).__name__
+                for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
+                self.runtime.persist()
+                self.publish_control_observation()
     def snapshot(self):
         with self.lock:
             r=self.runtime
