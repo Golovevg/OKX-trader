@@ -61,7 +61,7 @@ class Console:
         if self.config.get('specifications_verified') is not True: raise ValueError('verify contract specifications before running')
         self.gate=Gate(); self.runtime=MultiRuntime(p/'state.json',self.gate,capital,self.config['max_positions']); self.runtime.risk.limits=limits
         self.cycle=PaperCycle(self.runtime,rules,specs,p/'report.json'); self.lock=threading.RLock(); self.report=None; self.error=None; self.token=secrets.token_urlsafe(32)
-        self.worker_thread=None; self.stop_requested=threading.Event()
+        self.worker_thread=None; self.stop_requested=threading.Event(); self.clean_stop_requested=False
         self.bridge_token=os.getenv('OKX_PAPER_BRIDGE_TOKEN')
         if self.bridge_token is not None and len(self.bridge_token)<32: raise ValueError('bridge token too short')
     def control_state(self):
@@ -154,10 +154,16 @@ class Console:
         finally:
             with self.lock:
                 self.gate.paused=True
-                self.runtime.risk.halted=True
+                clean=self.clean_stop_requested and not self.runtime.risk.halted and not self.runtime.sim.halted and not self.runtime.meta and not self.runtime.risk.pending
+                if not clean: self.runtime.risk.halted=True
                 for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
-                try: self.runtime.persist()
-                finally: self.publish_control_observation()
+                try:
+                    self.publish_control_observation()
+                    self.runtime.persist(clean_shutdown=clean)
+                except Exception:
+                    self.runtime.risk.halted=True
+                    Path(self.cycle.report).unlink(missing_ok=True)
+                    raise
     def start_worker(self):
         with self.lock:
             if self.worker_thread is not None: raise RuntimeError('worker already started')
@@ -167,6 +173,7 @@ class Console:
         with self.lock:
             if not self.gate.paused or self.runtime.meta or self.runtime.risk.pending:
                 raise ValueError('pause and reconcile all positions before shutdown')
+            self.clean_stop_requested=True
             self.stop_requested.set()
             return self.control_state()
 
