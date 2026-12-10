@@ -47,7 +47,11 @@ class MultiRuntime(ContinuousRuntime):
         s=dict(version=1,clean_shutdown=clean_shutdown,cash_events=self.cash_events,capital=str(self.ledger.capital),sim=encode(self.sim).decode(),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
         try:
             if self.path.exists():
-                self.read(self.path); atomic_write(self.path.with_name(self.path.name+'.bak'),self.path.read_bytes())
+                old=self.path.read_bytes()
+                envelope=json.loads(old); previous=envelope['state']
+                if previous['version']!=1 or hashlib.sha256(canonical(previous)).hexdigest()!=envelope['sha256']: raise ValueError('checksum')
+                if previous==s: return  # unchanged state: no redundant disk writes
+                atomic_write(self.path.with_name(self.path.name+'.bak'),old)
             atomic_write(self.path,canonical(dict(state=s,sha256=hashlib.sha256(canonical(s)).hexdigest())))
         except Exception:
             self.sim.halt(); self.risk.halted=True; raise
