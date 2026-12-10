@@ -1,0 +1,47 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from terminal import snapshot
+
+def envelope(state):
+    raw=json.dumps(state,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+    return {"state":state,"sha256":hashlib.sha256(raw).hexdigest()}
+
+class TerminalTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.root=Path(self.temp.name)
+    def tearDown(self):
+        self.temp.cleanup()
+    def write(self,name,data):
+        (self.root/name).write_text(json.dumps(data))
+    def report(self,t=1000000):
+        self.write("report.json",{"mode":"offline_paper","timestamp":t,"halted":False,"error":None,"account":{"equity":"100"},"positions":{"BTC-USDT-SWAP":"0.001"},"audit":[["id","accepted"]]})
+    def test_missing(self):
+        s=snapshot(self.root,1000000)
+        self.assertEqual(s["state"],"unknown")
+        self.assertIsNone(s["positions"])
+        self.assertFalse(s["order_commands"])
+    def test_fresh(self):
+        self.report()
+        s=snapshot(self.root,1001000)
+        self.assertEqual(s["state"],"fresh")
+        self.assertEqual(s["account"]["equity"],"100")
+        self.assertIsNone(s["paused"])
+    def test_stale(self):
+        self.report()
+        self.assertEqual(snapshot(self.root,1121000)["state"],"stale")
+    def test_invalid(self):
+        self.report(2000000)
+        self.assertEqual(snapshot(self.root,1000000)["state"],"invalid")
+    def test_verified_fills(self):
+        sim=envelope({"version":1,"orders":[{"id":"id","instrument":"BTC-USDT-SWAP","side":1}],"fills":[{"order_id":"id","quantity":"1","price":"100","fee":"0.1","timestamp_ms":99}]})
+        self.write("state.json",envelope({"version":1,"sim":json.dumps(sim)}))
+        s=snapshot(self.root,1000000)
+        self.assertEqual(s["checkpoint_state"],"checksum_ok")
+        self.assertEqual(s["fills"][0]["price"],"100")
+    def test_corrupt_checkpoint(self):
+        self.write("state.json",{"state":{"version":1},"sha256":"bad"})
+        self.assertEqual(snapshot(self.root,1000000)["checkpoint_state"],"invalid")
