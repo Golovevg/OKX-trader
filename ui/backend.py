@@ -142,12 +142,17 @@ def launch_paper():
             raise HTTPException(503,"Paper launch not confirmed") from None
 
 @app.get("/api/engine/demo/account")
-def demo_account():
+def demo_account(request:Request):
+    host=request.headers.get("host","")
+    if host.split(":")[0] not in ("127.0.0.1","localhost") or request.headers.get("x-paper-control")!="1" or request.headers.get("sec-fetch-site") not in (None,"same-origin"):
+        raise HTTPException(403,"Local demo observation required")
     from demo_adapter import read_demo_account
     if os.getenv("OKX_DEMO_READ_ENABLED")!="1":
         raise HTTPException(503,"Demo account reading not configured")
     try:
-        return read_demo_account(os.environ["OKX_DEMO_API_KEY"],os.environ["OKX_DEMO_API_SECRET"],os.environ["OKX_DEMO_API_PASSPHRASE"],os.getenv("OKX_DEMO_API_BASE","https://openapi.okx.com"))
+        result=read_demo_account(os.environ["OKX_DEMO_API_KEY"],os.environ["OKX_DEMO_API_SECRET"],os.environ["OKX_DEMO_API_PASSPHRASE"],os.getenv("OKX_DEMO_API_BASE","https://openapi.okx.com"))
+        from fastapi.responses import JSONResponse
+        return JSONResponse(result,headers={"Cache-Control":"no-store"})
     except (KeyError,ValueError,RuntimeError,ArithmeticError):
         raise HTTPException(503,"Demo account observation unavailable") from None
 
