@@ -46,3 +46,24 @@ class DashboardTests(unittest.TestCase):
     cache.update(runtime); self.assertEqual(apply.call_count,1)
   runtime.sim=ExecutionSimulator()
   self.assertEqual(cache.update(runtime),trade_stats(runtime))
+
+ def test_equity_history_bounds_recent_memory_preserves_daily_sharpe(self):
+  import json,tempfile
+  from pathlib import Path
+  from equity_history import EquityHistory,HISTORY_RECENT,DAY_MS
+  with tempfile.TemporaryDirectory() as tmp:
+   path=Path(tmp)/'equity_history.json'
+   samples=[[day*DAY_MS+i*1000,str(100+day+(day%3)*i/1000),'200'] for day in range(45) for i in range(30)]
+   path.write_text(json.dumps(samples))
+   h=EquityHistory(path)
+   expected=daily_sharpe([(t,e) for t,e,p in samples])
+   self.assertEqual(h.sharpe(),expected)
+   self.assertEqual(h.recent(),samples[-HISTORY_RECENT:])
+   self.assertEqual(len(json.loads(path.read_text())),HISTORY_RECENT)
+   t=45*DAY_MS; h.append(t,'150','200')
+   samples.append([t,'150','200'])
+   restored=EquityHistory(path)
+   self.assertEqual(restored.sharpe(),daily_sharpe([(t,e) for t,e,p in samples]))
+   self.assertEqual(restored.recent(),samples[-HISTORY_RECENT:])
+   restored.path.unlink()
+   with self.assertRaises(ValueError): EquityHistory(path)

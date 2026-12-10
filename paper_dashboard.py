@@ -5,8 +5,8 @@ from pathlib import Path
 from decimal import Decimal as D
 from http.server import ThreadingHTTPServer
 from paper_console import Console, handler, exclusive_state
-from paper_analytics import TradeStats, daily_sharpe
-from recovery import atomic_write, canonical
+from paper_analytics import TradeStats
+from equity_history import EquityHistory,HISTORY_RECENT,DAY_MS
 from okx_data import public_get
 
 def refresh_specs(config,get=public_get):
@@ -23,9 +23,6 @@ def refresh_specs(config,get=public_get):
             s[k]=str(d)
     c['specifications_verified']=True; return c
 
-HISTORY_RECENT=500
-DAY_MS=86400000
-
 def compact_history(samples):
     """Retain the latest samples and the last observation of every older UTC day."""
     recent=samples[-HISTORY_RECENT:]
@@ -39,7 +36,8 @@ class Dashboard(Console):
     def __init__(self,config,directory):
         super().__init__(config,directory)
         self.history_path=Path(directory)/'equity_history.json'
-        self.history=compact_history(json.loads(self.history_path.read_text())) if self.history_path.exists() else []
+        self.equity_history=EquityHistory(self.history_path)
+        self.history=self.equity_history.recent()
         self._stats=TradeStats()
         self._sharpe_key=None; self._sharpe=None
     def step(self):
@@ -48,15 +46,15 @@ class Dashboard(Console):
             if self.report and not self.report['error'] and not self.error:
                 t=self.report['timestamp']; e=self.report['account']['equity']; peak=self.report['peak']
                 if not self.history or t>self.history[-1][0]:
-                    self.history=compact_history(self.history+[[t,e,peak]])
-                    atomic_write(self.history_path,canonical(self.history))
+                    self.equity_history.append(t,e,peak)
+                    self.history=self.equity_history.recent()
     def snapshot(self):
         with self.lock:
             s=super().snapshot()
             s['analytics']=self._stats.update(self.runtime)
-            key=self.history[-1][0] if self.history else None
+            key=self.history[-1][0]//DAY_MS if self.history else None
             if key!=self._sharpe_key:
-                self._sharpe=daily_sharpe([(t,e) for t,e,p in self.history]); self._sharpe_key=key
+                self._sharpe=self.equity_history.sharpe(); self._sharpe_key=key
             s['sharpe']=self._sharpe; s['history']=deepcopy(self.history[-HISTORY_RECENT:]); return s
 
 def render(s,token):
