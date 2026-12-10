@@ -87,14 +87,14 @@ def monitoring():
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
 
-def paper_bridge(action=None):
+def paper_bridge(action=None,payload=None):
     token=os.getenv("OKX_PAPER_BRIDGE_TOKEN")
     if not token or len(token)<32: raise HTTPException(503,"Paper bridge not configured")
     try:
         port=int(os.getenv("OKX_PAPER_BRIDGE_PORT","8765"))
         if not 1<=port<=65535: raise ValueError("port")
         endpoint="http://127.0.0.1:"+str(port)+"/bridge/"+(action or "status")
-        req=URLRequest(endpoint,data=b"" if action else None,headers={"Authorization":"Bearer "+token},method="POST" if action else "GET")
+        req=URLRequest(endpoint,data=json.dumps(payload).encode() if payload is not None else b"" if action else None,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},method="POST" if action else "GET")
         with build_opener(ProxyHandler({}),NoRedirect()).open(req,timeout=5) as response:
             raw=response.read(4097)
         if len(raw)>4096: raise ValueError("response size")
@@ -113,11 +113,15 @@ def paper_control_status():
     return paper_bridge()
 
 @app.post("/api/paper/control/{action}")
-def paper_control(action:Literal["start","pause","emergency"],request:Request):
+def paper_control(action:Literal["start","pause","emergency","apply"],request:Request):
     # No cross-origin or remote control; native loopback deployment only.
     host=request.headers.get("host","")
     if host.split(":")[0] not in ("127.0.0.1","localhost") or request.headers.get("origin")!="http://"+host or request.headers.get("x-paper-control")!="1":
         raise HTTPException(403,"Local same-origin control required")
+    if action=="apply":
+        saved=load_trading_config()
+        if not saved["allocation_complete"] or saved["draft"]["mode"]!="paper": raise HTTPException(409,"Complete saved paper configuration required")
+        return paper_bridge(action,saved["draft"])
     return paper_bridge(action)
 
 @app.get("/api/jobs")
