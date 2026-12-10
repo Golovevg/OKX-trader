@@ -6,7 +6,7 @@ services:
       context: ..
       dockerfile: ui/Dockerfile
     image: okx-trader-ui:0.1.6
-    platform: linux/amd64
+    platform: "${OKX_UI_PLATFORM:-linux/amd64}"
     init: true
     read_only: true
     tmpfs:

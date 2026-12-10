@@ -12,3 +12,5 @@ curl http://127.0.0.1:8766/api/status
 Локальные тесты backend (после установки требований и httpx): PYTHONPATH=.:ui python -m unittest discover -s ui -v.
 Frontend: npm install && npm run build. Lockfile предстоит зафиксировать после установки зависимостей.
 Мониторинг читает контрольные точки истории 14 инструментов в режиме SQLite read-only и показывает наблюдаемые строки, отдельно от факта завершения по отчёту качества. Состояние процессов, Telegram и ИИ не подтверждается. Существующий Compose-проект не изменён. UI не исполняет сделки.
+
+Для Mac M1: `OKX_UI_PLATFORM=linux/arm64 docker compose -f ui/compose.yaml --profile ui build` и аналогично `up -d ui`. CI проверяет ядро, API, TypeScript и отдельные контейнеры AMD64/ARM64 без торговли.

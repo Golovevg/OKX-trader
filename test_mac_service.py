@@ -9,7 +9,7 @@ class ServiceTests(unittest.TestCase):
         c=configuration('/tmp/research folder')
         self.assertEqual(plistlib.loads(plistlib.dumps(c)),c)
         self.assertEqual(c['Label'],LABEL)
-        self.assertEqual(c['WorkingDirectory'],'/tmp/research folder')
+        self.assertEqual(c['WorkingDirectory'],str(Path('/tmp/research folder').resolve()))
     def test_local_only(self):
         c=configuration('/tmp/research')
         self.assertIn('--server.address=127.0.0.1',c['ProgramArguments'])
