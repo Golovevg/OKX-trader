@@ -80,3 +80,13 @@ class CycleTests(unittest.TestCase):
         self.c.get=lambda path,params:[dict(ts=str(self.now),bids=[['101','1','0','1']],asks=[['100','1','0','1']])]
         self.assertTrue(self.c.step()['halted'])
         self.assertFalse(self.rt.sim.last)
+
+    def test_report_references_committed_checkpoint(self):
+        import json
+        report=self.c.step()
+        checkpoint=json.loads(self.rt.path.read_bytes())
+        self.assertEqual(report['checkpoint_sha256'],checkpoint['sha256'])
+        self.rt.tick('BTC',self.now+1,D(99),D(100),D(1))
+        self.assertNotEqual(report['checkpoint_sha256'],json.loads(self.rt.path.read_bytes())['sha256'])
+        updated=self.c.write_report(None)
+        self.assertEqual(updated['checkpoint_sha256'],json.loads(self.rt.path.read_bytes())['sha256'])
