@@ -30,4 +30,16 @@ class BacktestTests(unittest.TestCase):
   r=rows([100+i*.2 for i in range(250)])
   for name in ('donchian','ema_trend','pullback','momentum'):
    a=simulate(r,signals(r,name),'5m',Config('swap',.001,.001),[0]*len(r)); self.assertAlmostEqual(a['final']-100,sum(t['net'] for t in a['trades']),places=8)
+ def test_prior_volume_cap(self):
+  for market,index in [('swap',6),('margin',5)]:
+   r=rows([100,100,101]);r[0][index]='0.01';r[1][index]='100'
+   s=[Signal(int(x[0]),1,10) for x in r]
+   result=simulate(r,s,'5m',Config(market,0,0),[0]*len(r))
+   self.assertAlmostEqual(result['trades'][0]['quantity'],.01)
+   self.assertFalse(result['exit_liquidity_modeled'])
+ def test_zero_prior_volume_blocks_entry(self):
+  r=rows([100,100]);r[0][6]='0'
+  s=[Signal(int(x[0]),1,10) for x in r]
+  result=simulate(r,s,'5m',Config('swap',0,0),[0]*len(r))
+  self.assertEqual(result['trades'],[])
 if __name__=='__main__': unittest.main()
