@@ -262,6 +262,8 @@ def run_one():
         if payload["mode"]!="scenario_only":
             initial=Decimal(payload["manifest"]["settings"]["initial"])
             summary={"mode":payload["mode"],"scenario":payload["manifest"]["evaluation"]["scenario"],"initial":str(initial),"final":str(r["final"]),"max_dd":str(r["max_dd"]),"sharpe":r["sharpe"],"halted":r["halted"],"profit_factor":str(r["profit_factor"]) if r["profit_factor"] is not None else None,"trade_count":len(r["trades"]),"folds":0,"selected_folds":0,"equity":[[t,str(v)] for t,v in sampled],"warnings":payload["warnings"]}
+            summary["fixed_candidate_qualified"]=r["fixed_candidate_qualified"]
+            summary["fixed_candidate_trade_count"]=r["fixed_candidate_trade_count"]
             finish(ident,"completed",summary=summary)
             return True
         summary={"mode":"scenario_only","risk_pct":str(Decimal(payload["manifest"]["limits"]["risk"])*100),"initial":str(r["initial"]),"final":str(r["final"]),
