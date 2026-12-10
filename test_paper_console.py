@@ -37,3 +37,19 @@ class ConsoleTests(unittest.TestCase):
   self.assertTrue(s['halted'])
   self.assertIsNone(s['report'])
   self.assertEqual(s['error'],'RuntimeError')
+
+ def test_control_observations_on_disk(self):
+  path=self.p/'state'/'report.json'
+  for action,paused,halted in [('start',False,False),('pause',True,False),('emergency',True,True)]:
+   self.r.action(action)
+   r=json.loads(path.read_text())
+   self.assertEqual((r['paused'],r['halted']),(paused,halted))
+ def test_failed_cycle_publishes_halt(self):
+  from unittest.mock import patch
+  self.r.action('start')
+  with patch.object(self.r.cycle,'step',side_effect=RuntimeError('test')):
+   self.r.step()
+  r=json.loads((self.p/'state'/'report.json').read_text())
+  self.assertTrue(r['paused'])
+  self.assertTrue(r['halted'])
+  self.assertEqual(r['error'],'RuntimeError')
