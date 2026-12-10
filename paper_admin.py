@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from http.server import ThreadingHTTPServer
 from paper_dashboard import Dashboard, dashboard_handler
+from paper_console import exclusive_state
 from paper_config_manager import ConfigManager
 from paper_settings import Archive
 from okx_data import public_get
@@ -71,7 +72,13 @@ def admin_handler(console):
 def main():
     import psycopg
     p=argparse.ArgumentParser(); p.add_argument('--config',required=True); p.add_argument('--directory',default='paper_state'); p.add_argument('--port',type=int,default=8765); a=p.parse_args()
-    with psycopg.connect(os.environ['PAPER_DATABASE_DSN'],connect_timeout=5,options='-c statement_timeout=5000') as conn:
-        archive=Archive(conn); archive.migrate(); c=Admin(a.config,a.directory,archive)
-        threading.Thread(target=c.worker,daemon=True).start(); ThreadingHTTPServer(('127.0.0.1',a.port),admin_handler(c)).serve_forever()
+    with exclusive_state(a.directory):
+        with psycopg.connect(os.environ['PAPER_DATABASE_DSN'],connect_timeout=5,options='-c statement_timeout=5000') as conn:
+            archive=Archive(conn); archive.migrate(); c=Admin(a.config,a.directory,archive)
+            with ThreadingHTTPServer(('127.0.0.1',a.port),admin_handler(c)) as server:
+                c.start_worker()
+                try: server.serve_forever()
+                finally:
+                    c.stop_requested.set()
+                    c.worker_thread.join()
 if __name__=='__main__': main()
