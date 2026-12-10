@@ -72,11 +72,19 @@ def registry():
     except (OSError,sqlite3.Error):
         return None
 
+def engine_observation(s):
+    # A persisted observation is not a process liveness or exchange check.
+    state=s['state']
+    if state=='fresh':
+        state='halted' if s['halted'] else 'error_reported' if s['error_present'] else 'recent_report'
+        if s['checkpoint_state']=='invalid': state='invalid'
+    return dict(state=state,timestamp=s['timestamp'],age_seconds=s['age_seconds'],source='paper_report',liveness_verified=False)
+
 def monitor():
     s=snapshot()
     q=queue_report()
     return dict(observed_at=int(time.time()*1000),ui="ok",paper_report=s["state"],
                 paper_timestamp=s["timestamp"],paper_halted=s["halted"],paper_error_present=s["error_present"],
                 checkpoint=s["checkpoint_state"],history=history(),registry=registry(),
-                engine="unknown",exchange="unknown",telegram="not_integrated",
+                engine=engine_observation(s)["state"],engine_observation=engine_observation(s),exchange="unknown",telegram="not_integrated",
                 ai="not_integrated",worker=q["state"],research_queue=q,live_trading=False)
