@@ -116,7 +116,19 @@ def queue_transaction():
         with closing(db()) as c,c:
             yield c,created
     except BaseException:
-        # A failed commit may have an uncertain outcome. Never delete a\n        # directory referenced by a committed row; if DB is unavailable,\n        # leave it for recover() under the same write lock.\n        try:\n            with closing(db()) as c,c:\n                c.execute("BEGIN IMMEDIATE")\n                for dest in reversed(created):\n                    if not c.execute("SELECT 1 FROM research_jobs WHERE id=?",(dest.name,)).fetchone():\n                        shutil.rmtree(dest,ignore_errors=True)\n        except (OSError,sqlite3.Error):\n            pass\n        raise
+        # A failed commit may have an uncertain outcome. Never delete a
+        # directory referenced by a committed row; if DB is unavailable,
+        # leave it for recover() under the same write lock.
+        try:
+            with closing(db()) as c,c:
+                c.execute("BEGIN IMMEDIATE")
+                for dest in reversed(created):
+                    if not c.execute("SELECT 1 FROM research_jobs WHERE id=?",(dest.name,)).fetchone():
+                        shutil.rmtree(dest,ignore_errors=True)
+        except (OSError,sqlite3.Error):
+            pass
+        raise
+
 
 def create_job_directory(ident,created):
     dest=job_dir()/ident
