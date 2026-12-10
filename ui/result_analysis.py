@@ -1,0 +1,45 @@
+"""Comparable walk-forward validation metrics; never rank unrelated periods/costs."""
+import hashlib
+import json
+from decimal import Decimal as D
+from research_jobs import jobs
+
+def metrics(payload):
+    r=payload["result"];m=payload["manifest"]
+    trades=[t for f in r["folds"] if f["out_of_sample"] is not None for t in f["out_of_sample"]["trades"]]
+    nets=[D(str(t["net"])) for t in trades]
+    wins=sum((v for v in nets if v>0),D(0));loss=-sum((v for v in nets if v<0),D(0))
+    # Scope includes exact candle and cost file hashes but not the manifest hash.
+    # Risk is deliberately a comparison dimension, not part of scope.
+    hashes=payload["inputs_sha256"]
+    sources=[]
+    for name,item in sorted(m["instruments"].items()):
+        paths={k:item[k] for k in ("candles","funding","calendar") if k in item}
+        sources.append([name,item["spec"],item.get("borrow_per_bar"),{k:hashes.get(v) for k,v in paths.items()}])
+    scope=[sources,m["start"],m["end"],m["settings"],{k:v for k,v in m["limits"].items() if k!="risk"},payload["code_sha256"]]
+    key=hashlib.sha256(json.dumps(scope,sort_keys=True,default=str).encode()).hexdigest()
+    return dict(comparison_scope=key,validation_start=r["folds"][0]["test_start"] if r["folds"] else None,
+                validation_end=r["folds"][-1]["test_end_exclusive"] if r["folds"] else None,
+                return_pct=str(100*(D(str(r["final"]))/D(str(r["initial"]))-1)),
+                trade_count=len(trades),profit_factor=str(wins/loss) if loss else None,
+                profit_factor_state="finite" if loss else "no_losses" if wins else "no_trades_or_flat",
+                win_rate=str(D(sum(v>0 for v in nets))/len(nets)) if nets else None,
+                fees=str(sum((D(str(f["out_of_sample"]["fees"])) for f in r["folds"] if f["out_of_sample"] is not None),D(0))),
+                selection=[{"candidate":i,"folds":sum(f["selected"]==i for f in r["folds"]),"definition":c} for i,c in enumerate(m["candidates"])],
+                drawdown_limit=str(m["limits"]["drawdown"]))
+
+def comparison():
+    out=[]
+    for j in jobs():
+        s=j["summary"]
+        if j["status"]!="completed" or not s or not s.get("comparison_scope"):continue
+        row={k:s.get(k) for k in ("comparison_scope","validation_start","validation_end","return_pct","max_dd","sharpe","trade_count","profit_factor","profit_factor_state","win_rate","fees","selection","halted","drawdown_limit")}
+        row.update(id=j["id"],experiment_id=j["experiment_id"],instruments=j["instruments"],risk_pct=j["risk_pct"])
+        row["eligible"]=not row["halted"] and D(row["max_dd"])<=D(row["drawdown_limit"]) and D(row["return_pct"])>0 and row["trade_count"]>0
+        out.append(row)
+    groups={}
+    for row in out:groups.setdefault(row["comparison_scope"],[]).append(row)
+    for rows in groups.values():
+        ranked=sorted((r for r in rows if r["eligible"]),key=lambda r:(-D(r["return_pct"]),D(r["max_dd"]),r["id"]))
+        for i,r in enumerate(ranked,1):r["rank"]=i
+    return {"mode":"scenario_validation_only","groups":[{"scope":k,"rows":v} for k,v in groups.items()]}

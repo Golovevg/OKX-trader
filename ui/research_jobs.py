@@ -205,6 +205,8 @@ def run_one():
                  "max_dd":str(r["max_dd"]),"sharpe":r["sharpe"],"halted":r["halted"],
                  "candidate_count":len(payload["manifest"]["candidates"]),"folds":len(r["folds"]),"selected_folds":sum(f["selected"] is not None for f in r["folds"]),
                  "equity":[[t,str(v)] for t,v in sampled],"warnings":payload["warnings"]}
+        from result_analysis import metrics
+        summary.update(metrics(payload))
         finish(ident,"completed",summary=summary)
     except Cancelled:
         finish(ident,"cancelled","Cancelled by operator")

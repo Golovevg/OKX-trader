@@ -11,6 +11,7 @@ from portfolios import Portfolio, save_portfolio, portfolios
 from terminal import snapshot
 from monitor import monitor
 from research_jobs import enqueue, jobs, cancel, retry, events
+from result_analysis import comparison
 
 ROOT = Path(__file__).resolve().parent
 app = FastAPI(title="OKX-trader UI", docs_url=None, redoc_url=None, openapi_url=None)
@@ -29,7 +30,7 @@ def status():
         "data": {"state": "unknown"},
         "trading_enabled": False,
         "mode": "research",
-        "version": os.getenv("OKX_UI_VERSION", "0.1.9"),
+        "version": os.getenv("OKX_UI_VERSION", "0.1.10"),
     }
 
 @app.get("/api/strategies")
@@ -98,6 +99,10 @@ def retry_job(ident:str):
 @app.get("/api/jobs/{ident}/events")
 def job_events(ident:str):
     return events(ident)
+
+@app.get("/api/results/comparison")
+def compare_results():
+    return comparison()
 
 DIST = ROOT / "dist"
 if DIST.is_dir():
