@@ -29,6 +29,8 @@ class Coordinator:
             self.policy=policy
     def reserve(self,intent,snapshot,now):
         with self.lock:
+            gate=self.risk.account_gate(snapshot)
+            if gate is not None:return gate
             if self.policy is None:return Decision(False,"allocation_unconfigured")
             # External exposure attribution is not implemented; refuse rather than double count.
             if snapshot.exposures:return Decision(False,"external_exposure_unreconciled")

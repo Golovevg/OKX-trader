@@ -1,10 +1,11 @@
 """Offline multi-market planning gateway. Never connects to an exchange."""
-from dataclasses import dataclass
+from dataclasses import dataclass,asdict
+from hashlib import sha256
 from decimal import Decimal as D
 from types import MappingProxyType
 from market_adapters import Market,Instrument,Intent,ADAPTERS
 from market_coordinator import CapitalPolicy
-from durable_capital import DurableCapital
+from durable_capital import DurableCapital,encode
 from risk_engine import Decision
 
 @dataclass(frozen=True)
@@ -24,12 +25,14 @@ class ApprovedPlan:
 class Gateway:
     def __init__(self,capital):
         if not isinstance(capital,DurableCapital):raise ValueError("Durable capital required")
-        self.capital=capital;self.plan=None;self.specs=MappingProxyType({})
+        self.capital=capital;self.plan=None;self.token=None;self.specs=MappingProxyType({})
     def configure(self,plan,*,approved=False):
         if approved is not True or not isinstance(plan,ApprovedPlan):raise ValueError("Explicit offline plan approval required")
         for spec in plan.instruments:
             if spec.leverage>self.capital.limits.leverage:raise ValueError("Instrument exceeds approved risk leverage")
-        self.capital.configure(plan.policy,approved=True)
+        token=sha256(encode({"weights":dict(plan.policy.weights),"reserve":plan.policy.reserve,"instruments":[asdict(s) for s in sorted(plan.instruments,key=lambda s:(s.market.value,s.symbol))]}).encode()).hexdigest()
+        self.capital.configure(plan.policy,approved=True,plan_token=token)
+        self.token=token
         self.plan=plan;self.specs=MappingProxyType({(s.market,s.symbol):s for s in plan.instruments})
     def start_offline(self,*,operator_confirmed=False):
         if self.plan is None:raise ValueError("Plan not approved in this process")
@@ -45,7 +48,7 @@ class Gateway:
             i=Intent(ident,spec,side,price,stop,fee,slippage,quote_ms)
             ADAPTERS[market].validate(i)
         except (ValueError,TypeError,ArithmeticError):return Decision(False,"invalid_market_parameters")
-        return self.capital.reserve(i,snapshot,now,expected_policy=self.plan.policy)
+        return self.capital.reserve(i,snapshot,now,expected_policy=self.plan.policy,expected_plan_token=self.token)
     def halt(self):self.capital.halt()
     def status(self):
         return {"plan_configured":self.plan is not None,"capital":self.capital.status(),"trading_enabled":False,"network_enabled":False}

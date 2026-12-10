@@ -2,14 +2,14 @@
 One database per account; no exchange dispatch or approval of live trading.
 """
 from contextlib import closing,contextmanager
-from dataclasses import asdict
+from dataclasses import asdict,replace
 from decimal import Decimal as D
 import hashlib
 import json
 import sqlite3
 from market_coordinator import Coordinator,CapitalPolicy
 from market_adapters import Market
-from risk_engine import Limits,Exposure,Decision
+from risk_engine import Limits,Exposure,Decision,valid
 from order_lifecycle import OrderLedger
 
 def encode(o):
@@ -21,36 +21,57 @@ class DurableCapital:
         # Explicit limits, never silently configure the capital policy.
         Coordinator(limits)
         self.limits=limits
+        self.storage_fault=False
         with self.transaction() as c:
             c.execute("CREATE TABLE IF NOT EXISTS capital_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), policy TEXT, limits TEXT NOT NULL, halted INTEGER NOT NULL)")
             c.execute("CREATE TABLE IF NOT EXISTS capital_reservations (id TEXT PRIMARY KEY, market TEXT NOT NULL, exposure TEXT NOT NULL, lots TEXT NOT NULL, state TEXT NOT NULL)")
-            c.execute("INSERT OR IGNORE INTO capital_state VALUES (1,NULL,?,1)",(encode(asdict(limits)),))
+            c.execute("INSERT OR IGNORE INTO capital_state(singleton,policy,limits,halted) VALUES (1,NULL,?,1)",(encode(asdict(limits)),))
             if c.execute("SELECT limits FROM capital_state WHERE singleton=1").fetchone()[0]!=encode(asdict(limits)):raise ValueError("Persisted risk limits differ")
+            columns={r[1] for r in c.execute("PRAGMA table_info(capital_state)")}
+            if "peak" not in columns:c.execute("ALTER TABLE capital_state ADD COLUMN peak TEXT")
+            if "plan_token" not in columns:c.execute("ALTER TABLE capital_state ADD COLUMN plan_token TEXT")
             # Restart always latches. Existing reservations remain held.
             c.execute("UPDATE capital_state SET halted=1 WHERE singleton=1")
     @contextmanager
     def transaction(self):
-        with closing(self.ledger.connect()) as c,c:
-            c.execute("BEGIN IMMEDIATE")
-            yield c
-    def configure(self,policy,*,approved=False):
+        try:
+            with closing(self.ledger.connect()) as c,c:
+                c.execute("BEGIN IMMEDIATE")
+                yield c
+        except sqlite3.Error:
+            self.storage_fault=True
+            raise
+    def configure(self,policy,*,approved=False,plan_token=None):
         if approved is not True or not isinstance(policy,CapitalPolicy):raise ValueError("Explicit offline policy approval required")
         with self.transaction() as c:
             if c.execute("SELECT 1 FROM capital_reservations WHERE state='held'").fetchone():raise ValueError("Outstanding reservations")
-            c.execute("UPDATE capital_state SET policy=?,halted=1 WHERE singleton=1",(encode({"weights":dict(policy.weights),"reserve":policy.reserve}),))
+            c.execute("UPDATE capital_state SET policy=?,plan_token=?,halted=1 WHERE singleton=1",(encode({"weights":dict(policy.weights),"reserve":policy.reserve}),plan_token))
     def resume_offline(self,*,operator_confirmed=False):
         if operator_confirmed is not True:raise ValueError("Operator confirmation required")
         with self.transaction() as c:
             if c.execute("SELECT 1 FROM capital_reservations WHERE state='held'").fetchone():raise ValueError("Outstanding reservations require reconciliation")
-            if c.execute("SELECT 1 FROM order_state WHERE state NOT IN ('canceled','mmp_canceled') OR CAST(filled AS REAL) != 0").fetchone():raise ValueError("Order history requires reconciliation")
+            if any(state not in ("canceled","mmp_canceled") or not D(filled).is_finite() or D(filled)!=0 for state,filled in c.execute("SELECT state,filled FROM order_state")):raise ValueError("Order history requires reconciliation")
+            if self.storage_fault:raise ValueError("Storage fault requires process restart and audit")
             if c.execute("SELECT policy FROM capital_state").fetchone()[0] is None:raise ValueError("Allocation unconfigured")
             c.execute("UPDATE capital_state SET halted=0 WHERE singleton=1")
     def halt(self):
         with self.transaction() as c:c.execute("UPDATE capital_state SET halted=1 WHERE singleton=1")
-    def reserve(self,intent,snapshot,now,*,expected_policy=None):
+    def reserve(self,intent,snapshot,now,*,expected_policy=None,expected_plan_token=None):
+        if self.storage_fault:return Decision(False,"storage_fault_latched")
         with self.transaction() as c:
-            policy,halted=c.execute("SELECT policy,halted FROM capital_state").fetchone()
+            policy,halted,peak,token=c.execute("SELECT policy,halted,peak,plan_token FROM capital_state").fetchone()
             if halted or policy is None:return Decision(False,"persistent_halt_or_unconfigured")
+            if token!=expected_plan_token:return Decision(False,"plan_changed")
+            if not valid(snapshot.equity,snapshot.peak,snapshot.free_margin) or not snapshot.peak>=snapshot.equity>0 or snapshot.free_margin<0:
+                c.execute("UPDATE capital_state SET halted=1");return Decision(False,"invalid_account")
+            if not (snapshot.connected is True and snapshot.reconciled is True and snapshot.stops_confirmed is True and 0<=now-snapshot.timestamp_ms<=self.limits.max_age_ms):
+                return Decision(False,"unsafe_or_stale_snapshot")
+            high=max(snapshot.peak,D(peak) if peak is not None else snapshot.peak)
+            c.execute("UPDATE capital_state SET peak=?",(str(high),))
+            snapshot=replace(snapshot,peak=high)
+            if snapshot.equity<=high*(1-self.limits.drawdown):
+                c.execute("UPDATE capital_state SET halted=1");return Decision(False,"drawdown")
+            if not isinstance(intent.id,str) or not intent.id or len(intent.id)>512:return Decision(False,"invalid_intent_id")
             if expected_policy is not None and policy!=encode({"weights":dict(expected_policy.weights),"reserve":expected_policy.reserve}):return Decision(False,"policy_changed")
             co=Coordinator(self.limits)
             p=json.loads(policy);co.configure(CapitalPolicy({Market(k):D(v) for k,v in p["weights"].items()},D(p["reserve"])),approved=True)
@@ -84,4 +105,4 @@ class DurableCapital:
         with self.transaction() as c:
             policy,halted=c.execute("SELECT policy,halted FROM capital_state").fetchone()
             rows=[dict(id=r[0],market=r[1],exposure=json.loads(r[2]),lots=r[3],state=r[4]) for r in c.execute("SELECT * FROM capital_reservations ORDER BY id")]
-            return {"policy":json.loads(policy) if policy else None,"halted":bool(halted),"reservations":rows,"held_margin":str(sum((D(r["exposure"]["margin"]) for r in rows if r["state"]=="held"),D(0))),"trading_enabled":False}
+            return {"policy":json.loads(policy) if policy else None,"halted":bool(halted) or self.storage_fault,"storage_fault":self.storage_fault,"reservations":rows,"held_margin":str(sum((D(r["exposure"]["margin"]) for r in rows if r["state"]=="held"),D(0))),"trading_enabled":False}

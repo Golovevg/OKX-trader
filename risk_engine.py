@@ -67,6 +67,14 @@ class RiskEngine:
             raise ValueError('invalid limits')
         self.limits=l; self.pending={}; self.seen=set(); self.halted=False; self.lock=RLock()
 
+    def account_gate(self,s):
+        if self.halted:return Decision(False,"halted")
+        if not valid(s.equity,s.peak,s.free_margin) or not (s.peak>=s.equity>0 and s.free_margin>=0):
+            self.halted=True;return Decision(False,"invalid_account")
+        if s.equity<=s.peak*(1-self.limits.drawdown):
+            self.halted=True;return Decision(False,"drawdown")
+        return None
+
     def reserve(self,s,r,now_ms):
         with self.lock:
             return self._reserve(s,r,now_ms)
@@ -74,11 +82,8 @@ class RiskEngine:
     def _reserve(self,s,r,now):
         l=self.limits
         def reject(reason): return Decision(False,reason)
-        if self.halted: return reject('halted')
-        if not valid(s.equity,s.peak,s.free_margin) or not (s.peak>=s.equity>0 and s.free_margin>=0):
-            self.halted=True; return reject('invalid_account')
-        if s.equity<=s.peak*(1-l.drawdown):
-            self.halted=True; return reject('drawdown')
+        gate=self.account_gate(s)
+        if gate is not None:return gate
         if not (s.connected and s.reconciled and s.stops_confirmed): return reject('unsafe_state')
         if not (0<=now-s.timestamp_ms<=l.max_age_ms and 0<=now-r.quote_ms<=l.max_age_ms): return reject('stale')
         if not all((r.id,r.instrument,r.group)) or r.id in self.seen: return reject('duplicate_or_invalid_id')
