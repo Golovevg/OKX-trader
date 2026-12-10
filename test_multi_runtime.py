@@ -70,3 +70,18 @@ class MultiTests(unittest.TestCase):
         with self.assertRaises((ValueError,KeyError)):
             self.r.persist()
         self.assertTrue(self.r.risk.halted)
+
+    def test_repeat_checkpoint_refreshes_lagging_backup_only(self):
+        from unittest.mock import patch
+        self.enter()
+        backup=self.p.with_name(self.p.name+'.bak')
+        self.assertNotEqual(backup.read_bytes(),self.p.read_bytes())
+        from recovery import atomic_write
+        with patch('multi_runtime.atomic_write',wraps=atomic_write) as write:
+            self.r.persist()
+            self.assertEqual(write.call_count,1)
+            self.assertEqual(write.call_args.args[0],backup)
+        self.assertEqual(backup.read_bytes(),self.p.read_bytes())
+        with patch('multi_runtime.atomic_write') as write:
+            self.r.persist()
+            write.assert_not_called()
