@@ -25,7 +25,7 @@ def reconcile(runtime, instrument, settlements, through):
                     raise ValueError('conflicting settlement')
             else: pending[key] = event
         if not pending: return 0
-        runtime.cash_events.update(pending)
+        runtime.record_cash_events(pending)
         a = runtime.account(); runtime.peak = max(runtime.peak,a['equity'])
         if a['equity'] <= runtime.peak*(1-runtime.risk.limits.drawdown) or a['free_margin'] < 0:
             runtime.risk.halted = True

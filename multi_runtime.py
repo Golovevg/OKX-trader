@@ -141,6 +141,18 @@ class MultiRuntime(ContinuousRuntime):
         cash=self._cash_total
         a['cash_adjustments']=cash; a['equity']+=cash; a['free_margin']+=cash
         return a
+    def record_cash_events(self,events):
+        """One accounting path for current and historical funding settlements."""
+        with self.lock:
+            for key,event in events.items():
+                if key in self.cash_events or not D(event['amount']).is_finite(): raise ValueError('invalid cash event')
+            try:
+                for key,event in events.items():
+                    self.cash_events[key]=event
+                    self._pending_cash[key]=event
+                    self._cash_total+=D(event['amount'])
+            except Exception:
+                self.sim.halt(); self.risk.halted=True; raise
     def accrue_funding(self,instrument,t,mark,rate):
         """Explicit settlement event; must arrive before subsequent fills."""
         with self.lock:
@@ -154,7 +166,7 @@ class MultiRuntime(ContinuousRuntime):
             p=self.ledger.positions.get(instrument,Position())
             amount=funding(p.quantity,mark,rate)
             event=dict(inputs=payload,amount=str(amount))
-            self.cash_events[key]=event; self._pending_cash[key]=event; self._cash_total+=amount
+            self.record_cash_events({key:event})
             a=self.account(); self.peak=max(self.peak,a['equity'])
             if a['equity']<=self.peak*(1-self.risk.limits.drawdown) or a['free_margin']<0:
                 self.risk.halted=True
