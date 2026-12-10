@@ -1,8 +1,12 @@
 """Offline closed-bar scanner. Explicit quote events; no exchange access."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict
+import hashlib
+import json
+from pathlib import Path
+from recovery import atomic_write, canonical
 from types import MappingProxyType
 from decimal import Decimal as D
-from strategies import StrategyState,required_bars
+from strategies import StrategyState,Signal,required_bars
 from risk_engine import Request
 from execution_sim import positive
 
@@ -31,17 +35,77 @@ class Quote:
 
 class Scanner:
     MAX_HISTORY_ROWS = 10000
-    def __init__(self, runtime, rules):
+    def __init__(self, runtime, rules, checkpoint=None):
         self.runtime = runtime
         self.rules = tuple(rules)
         self.seen = set()
         self.audit = []
         self.history_cache = {}
         self.states = {}
+        self.checkpoint = Path(checkpoint) if checkpoint is not None else None
         keys = [(r.instrument,r.strategy,r.interval_ms) for r in self.rules]
         self.minimum={(r.instrument,r.strategy,r.interval_ms):required_bars(r.strategy,**r.parameters) for r in self.rules}
         if len(set(keys)) != len(keys) or any(type(r.interval_ms) is not int or r.interval_ms <= 0 or not positive(r.reward) for r in self.rules):
             raise ValueError('invalid rules')
+
+        if self.checkpoint is not None and self.checkpoint.exists():
+            self.restore()
+
+    def identity(self):
+        return [{"key":[r.instrument,r.strategy,r.interval_ms],"parameters":dict(r.parameters),
+                 "priority":r.priority,"reward":str(r.reward)} for r in self.rules]
+
+    def save(self):
+        if self.checkpoint is None: return
+        streams=[]
+        for key,state in self.states.items():
+            data={k:v for k,v in vars(state).items() if k not in ('last','params','strategy','minimum')}
+            data['last']=asdict(state.last)
+            streams.append({"key":list(key),"state":data,"history":self.history_cache[key]})
+        payload={"version":1,"rules":self.identity(),"streams":streams,"seen":[list(k) for k in sorted(self.seen)]}
+        atomic_write(self.checkpoint,canonical({"payload":payload,"sha256":hashlib.sha256(canonical(payload)).hexdigest()}))
+
+    def restore(self):
+        envelope=json.loads(self.checkpoint.read_bytes())
+        payload=envelope["payload"]
+        if envelope["sha256"]!=hashlib.sha256(canonical(payload)).hexdigest() or payload["version"]!=1 or payload["rules"]!=self.identity():
+            raise ValueError('invalid strategy checkpoint or changed configuration')
+        rules={(r.instrument,r.strategy,r.interval_ms):r for r in self.rules}
+        for stream in payload["streams"]:
+            key=tuple(stream["key"])
+            if key not in rules or key in self.states: raise ValueError('invalid strategy stream')
+            r=rules[key]; state=StrategyState(r.strategy,**r.parameters)
+            data=stream["state"]
+            expected=set(vars(state))-{'params','strategy','minimum'}
+            if set(data)!=expected: raise ValueError('invalid strategy state fields')
+            history=[tuple(x) for x in stream["history"]]
+            if not history or len(history)>self.MAX_HISTORY_ROWS or any(len(x)!=9 or str(x[8])!='1' for x in history):
+                raise ValueError('invalid strategy checkpoint history')
+            if any(int(b[0])-int(a[0])!=r.interval_ms for a,b in zip(history,history[1:])):
+                raise ValueError('invalid strategy checkpoint continuity')
+            if type(data['count']) is not int or data['count']<len(history) or data['prev_ts']!=int(history[-1][0]):
+                raise ValueError('invalid strategy checkpoint cursor')
+            last=Signal(**data['last'])
+            if last.ts!=data['prev_ts'] or last.target!=data['pos'] or last.target not in (-1,0,1):
+                raise ValueError('invalid strategy checkpoint signal')
+            for name in ('highs','lows','closes','tr'):
+                if not isinstance(data[name],list): raise ValueError('invalid strategy checkpoint buffer')
+            width=max(state.params['entry'],state.params['exit'])
+            if len(data['highs'])!=min(width,data['count']) or len(data['lows'])!=len(data['highs']) or len(data['closes'])!=min(state.params['lookback'],data['count']) or len(data['tr'])!=(data['count'] if data['count']<state.params['atr_n'] else 0):
+                raise ValueError('invalid strategy checkpoint buffer length')
+            from math import isfinite
+            numbers=[*data['highs'],*data['lows'],*data['closes'],*data['tr'],data['ef'],data['es']]
+            if data['atr'] is not None: numbers.append(data['atr'])
+            if last.stop_distance is not None: numbers.append(last.stop_distance)
+            if not all(type(v) in (float,int) and isfinite(v) and v>=0 for v in numbers):
+                raise ValueError('invalid strategy checkpoint numbers')
+            if (data['atr'] is None)!=(data['count']<state.params['atr_n']) or (last.stop_distance is None)!=(last.target==0):
+                raise ValueError('invalid strategy checkpoint readiness')
+            state.__dict__.update({**data,'last':last})
+            self.states[key]=state; self.history_cache[key]=history
+        self.seen={tuple(k) for k in payload["seen"]}
+        if any(len(k)!=4 or k[:3] not in rules or type(k[3]) is not int for k in self.seen):
+            raise ValueError('invalid strategy checkpoint deduplication')
 
     def scan(self, histories, quotes, now):
         # Old bar keys cannot become eligible again under the freshness gate.
@@ -90,6 +154,7 @@ class Scanner:
             key = (r.instrument,r.strategy,r.interval_ms,s.ts)
             if s.target and s.stop_distance is None: continue
             candidates.setdefault(r.instrument,[]).append((r,s,q,key))
+        self.save()  # persist the indicator cursor before any order decisions
         selected = []
         for instrument, items in candidates.items():
             if len(items) != sum(r.instrument == instrument for r in self.rules): continue
@@ -120,4 +185,5 @@ class Scanner:
             self.audit.append((order_id,decision.reason))
             if len(self.audit)>1000:del self.audit[:-1000]
             if decision.accepted: self.seen.update(k for _,_,_,k in candidates[r.instrument])
+        self.save()
         return list(self.audit)
