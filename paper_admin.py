@@ -1,5 +1,5 @@
 """Local paper administration; PostgreSQL archive is mandatory for new entries."""
-import argparse, html, json, os, secrets, threading, uuid
+import argparse, html, json, os, secrets, threading
 from pathlib import Path
 from urllib.parse import parse_qs
 from http.server import ThreadingHTTPServer
@@ -17,8 +17,8 @@ class Admin(Dashboard):
         self.manager=ConfigManager(self,config,archive,get)
         self.journal=Path(directory)/'pending_events.json'
         self.pending=json.loads(self.journal.read_text()) if self.journal.exists() else []
-        self.audit_session=uuid.uuid4().hex
-        self.audit_seen=0
+        self.audit_session=self.cycle.scanner.journal.session
+        self.audit_seen=self.cycle.scanner.journal.acknowledged()
         self.fill_offset=0
         self.cursor_path=Path(directory)/'archive_cursor.json'
         if self.cursor_path.exists():
@@ -28,18 +28,16 @@ class Admin(Dashboard):
     def flush(self):
         for kind,payload in self.pending: self.archive.record(kind,payload)
         atomic_write(self.cursor_path,canonical(self.fill_offset))
+        self.cycle.scanner.journal.acknowledge(self.audit_seen)
         atomic_write(self.journal,canonical([])); self.pending=[]
     def collect(self):
-        r=self.runtime; audit=self.cycle.scanner.audit
+        r=self.runtime; journal=self.cycle.scanner.journal
         # Stable immutable fill identity; mutable order status is not archived with a fill.
         events=[('fill',json.loads(json.dumps(dict(fill=vars(f),instrument=r.sim.orders[f.order_id].instrument,side=r.sim.orders[f.order_id].side),default=str))) for f in r.sim.fills[self.fill_offset:]]
-        # Scanner keeps a bounded rolling audit window; its absolute sequence
-        # does not reset when older decisions are removed.
-        sequence=self.cycle.scanner.audit_sequence
-        if sequence<self.audit_seen: raise ValueError('audit sequence regressed')
-        start=sequence-len(audit)
-        if self.audit_seen<start: raise ValueError('unarchived audit window lost')
-        events.extend(('decision',dict(session=self.audit_session,index=start+i,decision=a)) for i,a in enumerate(audit) if start+i>=self.audit_seen)
+        # The durable journal, not the bounded display buffer, is the archive source.
+        rows=journal.after(self.audit_seen)
+        sequence=rows[-1][0] if rows else self.audit_seen
+        events.extend(('decision',dict(session=journal.session,index=seq-1,decision=(order_id,reason))) for seq,order_id,reason in rows)
         pending=self.pending+events
         atomic_write(self.journal,canonical(pending))
         self.pending=pending; self.audit_seen=sequence; self.fill_offset=len(r.sim.fills)
@@ -52,6 +50,8 @@ class Admin(Dashboard):
         # The worker exclusively owns pending events and archive cursors.
         # Database waits must not hold the engine control lock.
         try:
+            self.flush()
+            with self.lock: self.collect()
             self.flush()
             self.archive.record('health',{'mode':'offline_paper'})
             with self.lock: self.db_ok=True

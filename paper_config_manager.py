@@ -36,7 +36,7 @@ class ConfigManager:
                 if r.account()['equity']<=r.peak*(1-limits.drawdown): raise ValueError('drawdown limit already breached')
                 cycle=PaperCycle(r,rules,specs,old.report,get=old.get,clock=old.clock)
                 cycle.lock=c.lock
-                cycle.scanner.seen=set(old.scanner.seen); cycle.scanner.audit=list(old.scanner.audit); cycle.scanner.audit_sequence=old.scanner.audit_sequence
+                cycle.scanner.seen=set(old.scanner.seen)
                 key=hashlib.sha256(canonical(previous)).hexdigest()
                 backup=self.path.with_name('config-'+key+'.json')
                 atomic_write(backup,canonical(previous))

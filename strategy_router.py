@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 from recovery import atomic_write, canonical
+from decision_journal import DecisionJournal
 from types import MappingProxyType
 from decimal import Decimal as D
 from strategies import StrategyState,Signal,required_bars
@@ -51,6 +52,21 @@ class Scanner:
 
         if self.checkpoint is not None and self.checkpoint.exists():
             self.restore()
+        self.journal=DecisionJournal(self.checkpoint.with_name(self.checkpoint.name+'.audit.sqlite')) if self.checkpoint is not None else None
+        if self.journal is not None:
+            rows=self.journal.recent()
+            self.audit=[(order_id,reason) for _,order_id,reason in rows]
+            self.audit_sequence=rows[-1][0] if rows else 0
+
+    def begin_decision(self,order_id):
+        return self.journal.begin(order_id) if self.journal is not None else None
+
+    def finish_decision(self,seq,order_id,reason):
+        if self.journal is not None: self.journal.finish(seq,reason)
+        self.audit.append((order_id,reason))
+        self.audit_sequence=seq if seq is not None else self.audit_sequence+1
+        if len(self.audit)>1000: del self.audit[:-1000]
+
 
     def identity(self):
         return [{"key":[r.instrument,r.strategy,r.interval_ms],"parameters":dict(r.parameters),
@@ -188,10 +204,13 @@ class Scanner:
             if self.checkpoint is not None:
                 self.seen.update(keys)
                 self.save()
-            decision = self.runtime.submit(request,target,now)
-            self.audit.append((order_id,decision.reason))
-            self.audit_sequence+=1
-            if len(self.audit)>1000:del self.audit[:-1000]
+            seq=self.begin_decision(order_id)
+            try:
+                decision=self.runtime.submit(request,target,now)
+            except Exception:
+                self.finish_decision(seq,order_id,'submission_unconfirmed')
+                raise
+            self.finish_decision(seq,order_id,decision.reason)
             if decision.accepted: self.seen.update(keys)
             elif self.checkpoint is not None:
                 self.seen.difference_update(keys)
