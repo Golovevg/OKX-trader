@@ -143,3 +143,27 @@ class ConsoleTests(unittest.TestCase):
   self.r.worker()
   restored=Console(self.f,self.p/'state')
   self.assertTrue(restored.runtime.risk.halted)
+
+ def test_emergency_during_blocked_market_request(self):
+  from threading import Event,Thread
+  entered=Event(); release=Event(); stopped=Event()
+  self.r.action('start')
+  def blocked(*args):
+   entered.set()
+   if not release.wait(5): raise RuntimeError('test timeout')
+   raise OSError('network unavailable')
+  self.r.cycle.get=blocked
+  poll=Thread(target=self.r.step,daemon=True); poll.start()
+  try:
+   self.assertTrue(entered.wait(2))
+   def emergency():
+    self.r.action('emergency'); stopped.set()
+   control=Thread(target=emergency,daemon=True); control.start()
+   self.assertTrue(stopped.wait(2),'emergency blocked by market request')
+   self.assertTrue(self.r.gate.paused)
+   self.assertTrue(self.r.runtime.risk.halted)
+   self.assertTrue(poll.is_alive())
+  finally:
+   release.set(); poll.join(6)
+  self.assertFalse(poll.is_alive())
+  self.assertTrue(self.r.runtime.risk.halted)
