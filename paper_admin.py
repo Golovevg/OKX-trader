@@ -1,5 +1,5 @@
 """Local paper administration; PostgreSQL archive is mandatory for new entries."""
-import argparse, html, json, os, secrets, threading
+import argparse, html, json, os, secrets, threading, uuid
 from pathlib import Path
 from urllib.parse import parse_qs
 from http.server import ThreadingHTTPServer
@@ -18,6 +18,8 @@ class Admin(Dashboard):
         self.journal=Path(directory)/'pending_events.json'
         self.pending=json.loads(self.journal.read_text()) if self.journal.exists() else []
         self.audit_offset=0
+        self.audit_session=uuid.uuid4().hex
+        self.audit_seen=0
         self.fill_offset=0
         self.cursor_path=Path(directory)/'archive_cursor.json'
         if self.cursor_path.exists():
@@ -32,8 +34,14 @@ class Admin(Dashboard):
         r=self.runtime; audit=self.cycle.scanner.audit
         # Stable immutable fill identity; mutable order status is not archived with a fill.
         events=[('fill',json.loads(json.dumps(dict(fill=vars(f),instrument=r.sim.orders[f.order_id].instrument,side=r.sim.orders[f.order_id].side),default=str))) for f in r.sim.fills[self.fill_offset:]]
-        events.extend(('decision',dict(index=i,decision=a)) for i,a in enumerate(audit) if i>=self.audit_offset)
-        self.pending.extend(events); atomic_write(self.journal,canonical(self.pending)); self.audit_offset=len(audit); self.fill_offset=len(r.sim.fills)
+        # Scanner keeps a bounded rolling audit window; its absolute sequence
+        # does not reset when older decisions are removed.
+        sequence=self.cycle.scanner.audit_sequence
+        if sequence<self.audit_seen: raise ValueError('audit sequence regressed')
+        start=sequence-len(audit)
+        if self.audit_seen<start: raise ValueError('unarchived audit window lost')
+        events.extend(('decision',dict(session=self.audit_session,index=start+i,decision=a)) for i,a in enumerate(audit) if start+i>=self.audit_seen)
+        self.pending.extend(events); atomic_write(self.journal,canonical(self.pending)); self.audit_offset=len(audit); self.audit_seen=sequence; self.fill_offset=len(r.sim.fills)
     def step(self):
         with self.lock:
             try:
