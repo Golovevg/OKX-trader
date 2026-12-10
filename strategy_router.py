@@ -40,6 +40,7 @@ class Scanner:
         self.rules = tuple(rules)
         self.seen = set()
         self.audit = []
+        self.audit_sequence = 0
         self.history_cache = {}
         self.states = {}
         self.checkpoint = Path(checkpoint) if checkpoint is not None else None
@@ -189,6 +190,7 @@ class Scanner:
                 self.save()
             decision = self.runtime.submit(request,target,now)
             self.audit.append((order_id,decision.reason))
+            self.audit_sequence+=1
             if len(self.audit)>1000:del self.audit[:-1000]
             if decision.accepted: self.seen.update(keys)
             elif self.checkpoint is not None:
