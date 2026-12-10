@@ -3,7 +3,7 @@ from dataclasses import dataclass, field, asdict
 import hashlib
 import json
 from pathlib import Path
-from recovery import atomic_write, canonical
+from recovery import atomic_write, canonical, checksummed
 from decision_journal import DecisionJournal
 from types import MappingProxyType
 from decimal import Decimal as D
@@ -80,7 +80,9 @@ class Scanner:
             data['last']=asdict(state.last)
             streams.append({"key":list(key),"state":data,"history":self.history_cache[key]})
         payload={"version":1,"rules":self.identity(),"streams":streams,"seen":[list(k) for k in sorted(self.seen)]}
-        atomic_write(self.checkpoint,canonical({"payload":payload,"sha256":hashlib.sha256(canonical(payload)).hexdigest()}))
+        data,_=checksummed(payload,'payload')
+        if self.checkpoint.exists() and self.checkpoint.read_bytes()==data: return
+        atomic_write(self.checkpoint,data)
 
     def restore(self):
         envelope=json.loads(self.checkpoint.read_bytes())
@@ -128,24 +130,30 @@ class Scanner:
         # Old bar keys cannot become eligible again under the freshness gate.
         self.seen={k for k in self.seen if now-k[3]<2*k[2]}
         candidates = {}
+        prepared={}
         for r in self.rules:
             rows = histories.get((r.instrument,r.interval_ms), [])
             q = quotes.get(r.instrument)
             if not rows or q is None: continue
             if not 0 <= now-q.timestamp <= self.runtime.risk.limits.max_age_ms or not positive(q.bid) or not positive(q.ask) or q.bid > q.ask: continue
-            # Bar timestamp is opening time; never inspect a future/unclosed bar.
-            closed = [x for x in rows if int(x[0])+r.interval_ms <= now]
-            if not closed: continue
+            # Validate and materialize each candle stream once per poll. Rules
+            # share this immutable history; their indicator cursors remain independent.
+            source=(r.instrument,r.interval_ms)
+            if source not in prepared:
+                closed=[x for x in rows if int(x[0])+r.interval_ms<=now]
+                incoming={int(x[0]):tuple(x) for x in closed}
+                if len(incoming)!=len(closed) or any(str(x[8])!='1' for x in closed):
+                    raise ValueError('invalid closed history')
+                ordered=tuple(x for _,x in sorted(incoming.items()))
+                if any(int(b[0])-int(a[0])!=r.interval_ms for a,b in zip(ordered,ordered[1:])):
+                    raise ValueError('history continuity lost')
+                if len(ordered)>self.MAX_HISTORY_ROWS:
+                    raise ValueError('strategy history capacity exceeded; reconciliation required')
+                prepared[source]=(incoming,ordered)
+            incoming,ordered=prepared[source]
+            if not ordered: continue
             stream=(r.instrument,r.strategy,r.interval_ms)
             previous=self.history_cache.get(stream,[])
-            incoming={int(x[0]):tuple(x) for x in closed}
-            if len(incoming)!=len(closed) or any(str(x[8])!='1' for x in closed):
-                raise ValueError('invalid closed history')
-            ordered=[x for _,x in sorted(incoming.items())]
-            if any(int(b[0])-int(a[0]) != r.interval_ms for a,b in zip(ordered,ordered[1:])):
-                raise ValueError('history continuity lost')
-            if len(ordered)>self.MAX_HISTORY_ROWS:
-                raise ValueError('strategy history capacity exceeded; reconciliation required')
             state=self.states.get(stream)
             if state is None:
                 state=StrategyState(r.strategy,**r.parameters)

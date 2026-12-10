@@ -4,7 +4,6 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from dataclasses import asdict
 from decimal import Decimal as D
 from execution_sim import ExecutionSimulator, Order, Fill, positive
 
@@ -13,13 +12,25 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 
 
+def checksummed(value, key='state'):
+    """Return the canonical envelope and digest without encoding its payload twice."""
+    raw=canonical(value)
+    digest=hashlib.sha256(raw).hexdigest()
+    # The only envelope keys used here are state/payload and sha256. Preserve
+    # canonical key ordering and exact version-1 bytes for existing readers.
+    if key=='state': data=b'{"sha256":"'+digest.encode()+b'","state":'+raw+b'}'
+    elif key=='payload': data=b'{"payload":'+raw+b',"sha256":"'+digest.encode()+b'"}'
+    else: raise ValueError('unsupported envelope key')
+    return data,digest
+
+
 def encode(sim):
     def row(obj):
-        return {k: str(v) if isinstance(v, D) else v for k,v in asdict(obj).items()}
+        return {k: str(v) if isinstance(v, D) else v for k,v in vars(obj).items()}
     state = dict(version=1, fee=str(sim.fee), latency=sim.latency,
                  orders=[row(o) for o in sim.orders.values()],
                  fills=[row(f) for f in sim.fills], last=sim.last)
-    return canonical(dict(state=state, sha256=hashlib.sha256(canonical(state)).hexdigest()))
+    return checksummed(state)[0]
 
 
 def decode(raw):

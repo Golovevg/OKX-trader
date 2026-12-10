@@ -2,6 +2,7 @@
 from continuous_runtime import *
 from risk_engine import Exposure, Limits
 from financial_model import funding
+from recovery import checksummed
 
 class MultiRuntime(ContinuousRuntime):
     def __init__(self,path,store,capital,max_positions=10,*,limits=Limits()):
@@ -68,8 +69,8 @@ class MultiRuntime(ContinuousRuntime):
                         atomic_write(backup,old)
                     return envelope['sha256']
                 atomic_write(backup,old)
-            digest=hashlib.sha256(canonical(s)).hexdigest()
-            atomic_write(self.path,canonical(dict(state=s,sha256=digest)))
+            data,digest=checksummed(s)
+            atomic_write(self.path,data)
             return digest
         except Exception:
             self.sim.halt(); self.risk.halted=True; raise

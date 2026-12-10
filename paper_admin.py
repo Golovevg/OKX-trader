@@ -26,6 +26,7 @@ class Admin(Dashboard):
             if type(cursor) is not int or not 0<=cursor<=len(self.runtime.sim.fills): raise ValueError('invalid archive cursor')
             self.fill_offset=cursor
     def flush(self):
+        if not self.pending: return
         for kind,payload in self.pending: self.archive.record(kind,payload)
         atomic_write(self.cursor_path,canonical(self.fill_offset))
         self.cycle.scanner.journal.acknowledge(self.audit_seen)
@@ -38,6 +39,7 @@ class Admin(Dashboard):
         rows=journal.after(self.audit_seen)
         sequence=rows[-1][0] if rows else self.audit_seen
         events.extend(('decision',dict(session=journal.session,index=seq-1,decision=(order_id,reason))) for seq,order_id,reason in rows)
+        if not events: return
         pending=self.pending+events
         atomic_write(self.journal,canonical(pending))
         self.pending=pending; self.audit_seen=sequence; self.fill_offset=len(r.sim.fills)
