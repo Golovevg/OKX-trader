@@ -36,7 +36,7 @@ def enqueue_evaluation(ident,kind,scenario):
             item={"spec":spec["spec"],"candles":checked(e["candles"])}
             if spec["spec"]["market"]=="swap":
                 item.update(funding=checked(e["funding"]),calendar=checked(e["calendar"]))
-            else:item["borrow_per_bar"]=spec["borrow_per_bar"]
+            elif spec["spec"]["market"]=="margin":item["borrow_per_bar"]=spec["borrow_per_bar"]
             instruments[name]=item
         if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running','cancelling')").fetchone()[0]>=140:raise ValueError("Queue capacity reached")
         new=uuid.uuid4().hex

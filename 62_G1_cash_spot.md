@@ -1,0 +1,2 @@
+# G1 remediation batch 5
+G1-014/G1-032: introduce true cash SPOT in v3 research, zero carry, leverage 1, long/flat only. New experiment records specify market semantics v2; legacy records retain historical margin semantics to avoid silently reinterpreting prior results. Explicit MARGIN available for new experiments. Operator scenario must specify matching market; optional qualified instrument keys SPOT:BTC-USDT and MARGIN:BTC-USDT. Dated FUTURES and full margin debt/maintenance accounting still open. No default allocation. Three synthetic tests, CI pending.

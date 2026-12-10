@@ -84,6 +84,9 @@ def research(manifest, output, progress=None):
             if not calendar.get('source') or not calendar.get('expected_times'):
                 raise ValueError('explicit nonempty calendar and provenance required')
             carry=align_funding(rows,funding['records'],calendar['expected_times'],name)
+        elif spec.market=='spot':
+            if 'borrow_per_bar' in item:raise ValueError('Cash SPOT cannot borrow')
+            carry=[D(0)]*len(rows)
         elif spec.market=='margin':
             carry=[D(str(item['borrow_per_bar']))]*len(rows)
         else: raise ValueError('unsupported market')

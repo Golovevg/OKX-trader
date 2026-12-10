@@ -53,6 +53,8 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
     Swap funding at bar open uses candle open as an explicit mark-price proxy. Margin carry charges a conservative full bar with high-price conversion for short interest; open-time exits incur no new bar charge. No liquidation or maintenance model.
     Returns Decimal monetary values. Only synthetic tests establish correctness.
     """
+    funding_adverse_multiplier=dec(funding_adverse_multiplier)
+    if funding_adverse_multiplier<1:raise ValueError('Invalid adverse funding multiplier')
     initial = dec(initial)
     if not series or initial <= 0 or bar not in BARS:
         raise ValueError('invalid portfolio')
@@ -64,11 +66,12 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
     for name in names:
         item = series[name]
         spec = item.spec
-        if not name or not spec.group or spec.market not in ('swap', 'margin'):
+        if not name or not spec.group or spec.market not in ('swap', 'margin', 'spot'):
             raise ValueError('invalid instrument')
         numbers = (spec.lot_step,spec.min_lots,spec.base_per_lot,spec.fee,spec.slippage,spec.leverage)
         if any(not isinstance(x,D) or not x.is_finite() for x in numbers) or min(numbers[:3]) <= 0 or not (0 <= spec.fee < 1 and 0 <= spec.slippage < 1 and 1 <= spec.leverage <= limits.leverage):
             raise ValueError('invalid instrument specification')
+        if spec.market=='spot' and (spec.leverage!=1 or spec.base_per_lot!=1):raise ValueError("Cash SPOT requires base units and leverage one")
         if len(item.rows) < 2 or not item.signals or len(item.carry) != len(item.rows):
             raise ValueError('missing inputs')
         ts = [int(r[0]) for r in item.rows]
@@ -87,6 +90,9 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
         targets[name] = [consensus([seq[i] for seq in item.signals.values()]) for i in range(len(ts))]
         prices[name] = [tuple(dec(x) for x in r[1:5]) for r in item.rows]
         carries[name] = [dec(x) for x in item.carry]
+        if spec.market=='spot':
+            if any(carries[name]):raise ValueError('Cash SPOT has no borrowing or funding')
+            targets[name]=[(max(0,side),dist if side==1 else None) for side,dist in targets[name]]
         if spec.market == 'margin' and min(carries[name]) < 0:
             raise ValueError('negative borrowing rate')
     engine = RiskEngine(limits)

@@ -30,7 +30,7 @@ class EvaluationQueueTests(unittest.TestCase):
         spec={"market":"margin","group":"crypto","leverage":"1","fee":"0.001","slippage":"0.001","lot_step":"0.001","min_lots":"0.001","base_per_lot":"1"}
         (self.root/"scenario.json").write_text(json.dumps({"instruments":{"BTC-USDT":{"spec":spec,"candles":"train.csv","borrow_per_bar":"0.000001"}}}))
         (self.root/"evaluation_inputs.json").write_text(json.dumps({k:{"BTC-USDT":{"candles":k+".csv"}} for k in ("stress","holdout")}))
-        plan=save_experiment(Experiment(name="synthetic evaluation",strategy="momentum",assets=["BTC"],timeframes=["5m"],markets=["SPOT"],risks_pct=[.5],start="2025-01-01",validation_start="2025-01-03",holdout_start="2025-01-04",end_exclusive="2025-01-05"))
+        plan=save_experiment(Experiment(name="synthetic evaluation",strategy="momentum",assets=["BTC"],timeframes=["5m"],markets=["MARGIN"],risks_pct=[.5],start="2025-01-01",validation_start="2025-01-03",holdout_start="2025-01-04",end_exclusive="2025-01-05"))
         self.source=enqueue(plan["id"])["id"];self.assertTrue(run_one())
         self.assertEqual(jobs()[0]["status"],"completed")
         path=job_dir()/self.source/"result.json"

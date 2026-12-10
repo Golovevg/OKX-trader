@@ -36,7 +36,13 @@ def manifest_for(plan, root=None):
         raise ValueError("Only walk-forward is supported")
     if len(plan["risks_pct"])!=1:
         raise ValueError("Select exactly one risk per run")
-    names=[a+"-USDT"+("-SWAP" if m=="SWAP" else "") for m in plan["markets"] for a in plan["assets"]]
+    market_types={}
+    for market in plan["markets"]:
+        for asset in plan["assets"]:
+            name=asset+"-USDT"+("-SWAP" if market=="SWAP" else "")
+            if name in market_types:raise ValueError("Separate SPOT and MARGIN jobs required")
+            market_types[name]=market.lower() if plan.get("market_semantics_version")==2 else ("swap" if market=="SWAP" else "margin")
+    names=list(market_types)
     if len(names)>2:
         raise ValueError("First release supports at most two instruments per job")
     path=root/"scenario.json"
@@ -70,17 +76,19 @@ def manifest_for(plan, root=None):
         if not p.is_relative_to(root) or not p.is_file(): raise ValueError("Missing or out-of-root scenario input")
         return str(p)
     for name in names:
-        if name not in config.get("instruments",{}): raise ValueError("Missing scenario specification: "+name)
-        entry=dict(config["instruments"][name])
+        market=market_types[name]
+        # Optional market-qualified keys distinguish the same underlying.
+        entry=dict(config["instruments"].get(market.upper()+":"+name,config["instruments"].get(name,{})))
+        if not entry:raise ValueError("Missing market scenario")
         spec=entry["spec"]
-        market="swap" if name.endswith("-SWAP") else "margin"
         if spec["market"]!=market: raise ValueError("Market specification mismatch")
         if not 1<=Decimal(str(spec["leverage"]))<=Decimal(str(plan["max_leverage"])): raise ValueError("Scenario leverage exceeds plan")
         item={"spec":spec,"candles":safe_file(entry["candles"])}
         if market=="swap":
             item.update(funding=safe_file(entry["funding"]),calendar=safe_file(entry["calendar"]))
-        else:
+        elif market=="margin":
             item["borrow_per_bar"]=entry["borrow_per_bar"]
+        elif "borrow_per_bar" in entry:raise ValueError("Cash SPOT scenario cannot borrow")
         instruments[name]=item
     return {"mode":"scenario","start":plan["start"],"end":plan["holdout_start"],"holdout_start":plan["holdout_start"],
             "instruments":instruments,

@@ -20,7 +20,7 @@ class Experiment(BaseModel):
     combination_id: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None = None
     assets: Annotated[list[Asset], Field(min_length=1,max_length=7)]
     timeframes: Annotated[list[Frame], Field(min_length=1,max_length=5)]
-    markets: Annotated[list[Literal["SWAP","SPOT"]], Field(min_length=1,max_length=2)]
+    markets: Annotated[list[Literal["SWAP","SPOT","MARGIN"]], Field(min_length=1,max_length=3)]
     start: date = date(2024,12,9)
     end_exclusive: date = date(2026,12,9)
     validation_start: date = date(2025,9,1)
@@ -68,6 +68,7 @@ def save_experiment(plan: Experiment):
                 raise ValueError("timeframes must match combination")
             if plan.risks_pct!=[combo["risk_pct"]]:
                 raise ValueError("risk must match combination")
+        payload["market_semantics_version"]=2
         payload["status"]="draft"
         payload["execution_supported"]=False
         payload["result"]=None
