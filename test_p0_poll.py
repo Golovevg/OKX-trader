@@ -6,8 +6,8 @@ class PollIsolation(unittest.TestCase):
     def test_slow_peer_does_not_delay_tick(self):
         fixture=base.CycleTests(); fixture.setUp(); self.addCleanup(fixture.doCleanups)
         c=fixture.c; c.specs['ETH']=c.specs['BTC']; ticked=Event(); old=c.runtime.tick
-        def tick(*args):
-            result=old(*args); ticked.set(); return result
+        def tick(*args,**kwargs):
+            result=old(*args,**kwargs); ticked.set(); return result
         c.runtime.tick=tick
         def get(path,args):
             if args['instId']=='ETH':
