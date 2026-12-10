@@ -54,10 +54,10 @@ class Console:
         self.applied_revision=None
         if self.settings_path.exists():
             envelope=json.loads(self.settings_path.read_bytes()); saved=envelope['state']
-            if envelope['sha256']!=hashlib.sha256(canonical(saved)).hexdigest() or saved['base_config_hash']!=self.base_config_hash or type(saved['revision']) is not int or saved['revision']<1:
+            if envelope['sha256']!=hashlib.sha256(canonical(saved)).hexdigest() or saved['base_config_hash']!=self.base_config_hash or type(saved['revision']) is not int or saved['revision']<0:
                 raise ValueError('invalid applied configuration checkpoint')
             self.config,capital,limits,specs,rules=load_config(saved['config'])
-            self.applied_revision=saved['revision']
+            self.applied_revision=saved['revision'] or None
         if self.config.get('specifications_verified') is not True: raise ValueError('verify contract specifications before running')
         self.gate=Gate(); self.runtime=MultiRuntime(p/'state.json',self.gate,capital,self.config['max_positions']); self.runtime.risk.limits=limits
         self.cycle=PaperCycle(self.runtime,rules,specs,p/'report.json'); self.lock=self.cycle.lock; self.report=None; self.error=None; self.token=secrets.token_urlsafe(32)
@@ -67,6 +67,10 @@ class Console:
     def control_state(self):
         with self.lock:
             return dict(mode='offline_paper',paused=self.gate.paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,live_trading=False,applied_revision=self.applied_revision,shutdown_requested=self.stop_requested.is_set(),worker_alive=self.worker_thread is not None and self.worker_thread.is_alive(),flat=not self.runtime.meta and not self.runtime.risk.pending)
+    def commit_config(self,config,revision):
+        # Single durable configuration authority; base input remains immutable.
+        saved=dict(base_config_hash=self.base_config_hash,revision=revision or 0,config=config)
+        atomic_write(self.settings_path,canonical(dict(state=saved,sha256=hashlib.sha256(canonical(saved)).hexdigest())))
     def apply_draft(self,draft):
         # Only settings that this existing SWAP simulator can actually enforce.
         with self.lock:
@@ -91,8 +95,7 @@ class Console:
             config['limits'].update(risk=str(limits.risk),drawdown=str(limits.drawdown),leverage=str(leverage))
             for v in config['instruments'].values(): v['leverage']=str(leverage)
             load_config(config)
-            saved=dict(base_config_hash=self.base_config_hash,revision=draft['revision'],config=config)
-            atomic_write(self.settings_path,canonical(dict(state=saved,sha256=hashlib.sha256(canonical(saved)).hexdigest())))
+            self.commit_config(config,draft['revision'])
             self.runtime.risk.limits=limits; self.cycle.specs=specs; self.config=config
             self.applied_revision=draft['revision']
             self.cycle.generation+=1
