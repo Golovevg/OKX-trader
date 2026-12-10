@@ -4,10 +4,11 @@ from risk_engine import Exposure, Limits
 from financial_model import funding
 from recovery import checksummed, record_row
 from runtime_history import History, preview
+from runtime_cache import bind_runtime
 import sqlite3
 
 class MultiRuntime(ContinuousRuntime):
-    def __init__(self,path,store,capital,max_positions=10,*,limits=Limits()):
+    def __init__(self,path,store,capital,max_positions=10,*,limits=Limits(),disk_cache=True):
         if type(max_positions) is not int or max_positions<1: raise ValueError('max_positions')
         self.path=Path(path); self.store=store; self.lock=RLock(); self.max_positions=max_positions
         self.risk=RiskEngine(limits); self.sim=ExecutionSimulator(); self.ledger=Ledger(capital)
@@ -43,8 +44,11 @@ class MultiRuntime(ContinuousRuntime):
             # Repair primary without replacing the last valid backup.
             if p==backup: atomic_write(self.path,backup.read_bytes())
         else:
+            if disk_cache: self._cache=bind_runtime(self.sim,self.ledger,self.risk)
             self.persist()
             self.persist()  # establish both durable copies for a new session
+        if disk_cache and not hasattr(self,'_cache'):
+            self._cache=bind_runtime(self.sim,self.ledger,self.risk)
         # Consume the clean seal before allowing any activity. A crash on this
         # session must not be mistaken for another orderly shutdown.
         if self.path.exists() and not self.recovered and not self.risk.halted:

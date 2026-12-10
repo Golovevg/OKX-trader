@@ -155,3 +155,19 @@ class MultiTests(unittest.TestCase):
         self.assertTrue(restored.risk.halted)
         self.assertEqual(restored.ledger.positions,self.r.ledger.positions)
         self.assertNotIn('exit:BTC',restored.sim.orders)
+
+    def test_disk_backed_working_history_preserves_duplicate_and_fill_checks(self):
+        from runtime_cache import DiskMap,DiskFills,DiskSet
+        from execution_sim import Order
+        r=self.r
+        self.assertIsInstance(r.sim.orders,DiskMap)
+        self.assertIsInstance(r.sim.fills,DiskFills)
+        self.assertIsInstance(r.ledger.seen,DiskSet)
+        self.assertIsInstance(r.risk.seen,DiskSet)
+        r.sim.submit(Order('history','BTC',1,D(1),0))
+        f=r.sim.tick('BTC',1,D(99),D(100),D(1))[0]
+        r.ledger.apply(r.sim.orders[f.order_id],f)
+        with self.assertRaises(ValueError): r.ledger.apply(r.sim.orders[f.order_id],f)
+        with self.assertRaises(ValueError): r.sim.submit(Order('history','BTC',1,D(1),2))
+        self.assertEqual(r.sim.fills[-1],f)
+        self.assertEqual(r.sim.fills[-100:],[f])

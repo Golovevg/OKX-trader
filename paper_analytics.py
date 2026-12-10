@@ -2,6 +2,7 @@
 from decimal import Decimal as D
 from collections import defaultdict
 from position_ledger import Ledger
+from runtime_cache import WorkingCache, DiskFills, bind_ledger
 from statistics import stdev, mean
 from math import sqrt
 
@@ -29,8 +30,9 @@ class TradeStats:
         sim=runtime.sim
         # The production simulator appends immutable fills. Rebuild on engine
         # replacement, truncation or changed boundary rather than reuse stale totals.
-        if self.sim is not sim or self.ledger.capital!=runtime.ledger.capital or len(sim.fills)<self.offset or (self.offset and sim.fills[self.offset-1] is not self.last):
+        if self.sim is not sim or self.ledger.capital!=runtime.ledger.capital or len(sim.fills)<self.offset or (self.offset and sim.fills[self.offset-1]!=self.last):
             self.__init__(); self.sim=sim; self.ledger=Ledger(runtime.ledger.capital)
+            if isinstance(sim.fills,DiskFills): bind_ledger(self.ledger,WorkingCache(),'analytics')
         try:
             for index in range(self.offset,len(sim.fills)):
                 f=sim.fills[index]; o=sim.orders[f.order_id]; i=o.instrument

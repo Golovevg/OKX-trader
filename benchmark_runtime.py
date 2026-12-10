@@ -70,7 +70,7 @@ def profile(mode,trades,quotes):
     cls=FullRewrite if mode=='full' else MultiRuntime
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)/'state.json'
-        runtime=cls(path,Store(),D(100000))
+        runtime=cls(path,Store(),D(100000),disk_cache=mode!='full')
         sim=runtime.sim; stats=TradeStats(); delays=[]; tick=0
         start=time.perf_counter(); cpu=time.process_time(); before=io_bytes()
         def checkpoint():
