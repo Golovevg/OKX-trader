@@ -26,8 +26,8 @@ class Dashboard(Console):
     def __init__(self,config,directory):
         super().__init__(config,directory); self.history_path=Path(directory)/'equity_history.json'; self.history=json.loads(self.history_path.read_text()) if self.history_path.exists() else []
     def step(self):
+        super().step()
         with self.lock:
-            super().step()
             if self.report and not self.report['error'] and not self.error:
                 t=self.report['timestamp']; e=str(self.runtime.account()['equity']); peak=str(self.runtime.peak)
                 if not self.history or t>self.history[-1][0]:
