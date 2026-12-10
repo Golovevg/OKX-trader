@@ -118,11 +118,14 @@ class RouterTests(unittest.TestCase):
             path=Path(temp)/'state'
             rules=[Rule('BTC','momentum',1000)]
             s=Scanner(self.rt,rules,checkpoint=path)
-            with self.mock_kernel({'momentum':1}):
-                with patch.object(self.rt,'submit',side_effect=RuntimeError('uncertain submission')):
-                    with self.assertRaises(RuntimeError):
-                        s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+            rows=[list(x) for x in self.rows]
+            for i,row in enumerate(rows[:-1]):
+                price=100+i
+                row[1:5]=[price,price+1,price-1,price]
+            with patch.object(self.rt,'submit',side_effect=RuntimeError('uncertain submission')):
+                with self.assertRaises(RuntimeError):
+                    s.scan({('BTC',1000):rows},{'BTC':self.q},1000)
             restored=Scanner(self.rt,rules,checkpoint=path)
             self.assertIn(('BTC','momentum',1000,0),restored.seen)
-            restored.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+            restored.scan({('BTC',1000):rows},{'BTC':self.q},1000)
             self.assertEqual(self.calls,[])
