@@ -9,7 +9,7 @@ from combinations import Combination, save, list_saved
 from experiments import Experiment, save_experiment, experiments
 from portfolios import Portfolio, save_portfolio, portfolios
 from terminal import snapshot
-from monitor import monitor
+from monitor import monitor,engine_observation
 from research_jobs import enqueue, jobs, cancel, retry, events
 from result_analysis import comparison
 from portfolio_analysis import analyze
@@ -31,7 +31,7 @@ def status():
     # A running UI is not evidence that an independent worker is healthy.
     return {
         "ui": {"state": "ok"},
-        "engine": {"state": "unknown"},
+        "engine": engine_observation(snapshot()),
         "exchange": {"state": "unknown"},
         "data": {"state": "unknown"},
         "trading_enabled": False,
