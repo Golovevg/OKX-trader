@@ -10,7 +10,8 @@ from execution_sim import positive
 
 class PaperCycle:
     def __init__(self, runtime, rules, specs, report, get=public_get, clock=lambda:int(time()*1000)):
-        self.runtime=runtime; self.scanner=Scanner(runtime,rules); self.specs=specs
+        from pathlib import Path
+        self.runtime=runtime; self.scanner=Scanner(runtime,rules,checkpoint=Path(report).with_name(Path(report).name+'.strategy-state.json')); self.specs=specs
         self.report=report; self.get=get; self.clock=clock
         self.rules=tuple(self.scanner.rules)
         if any(r.interval_ms not in BARS.values() or r.instrument not in specs for r in self.rules):
