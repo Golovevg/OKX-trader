@@ -67,13 +67,34 @@ class MultiRuntime(ContinuousRuntime):
         with self.lock:
             if not self.ready() or len(self.meta)>=self.max_positions or request.instrument in self.meta: return Decision(False,'busy_or_halted')
             if request.id.startswith('exit:') or request.id in self.sim.orders or request.fee!=self.sim.fee or not positive(target) or request.side*(target-request.price*(1+request.side*request.slippage))<=0: return Decision(False,'invalid_entry')
-            # Conservatively retain full reservations and subtract current used margin too.
-            a=self.account(); self.peak=max(self.peak,a['equity']); s=Snapshot(a['equity'],self.peak,a['free_margin'],now,True,True,True)
+            # Full original reservations remain held. Add any marked risk or
+            # gross exposure exceeding them, including the unfilled remainder.
+            excess=[]
+            for instrument,m in self.meta.items():
+                p=self.ledger.positions.get(instrument,Position())
+                if not p.quantity: continue
+                entry=self.sim.orders[m['entry']]
+                reserved=self.risk.pending.get(entry.id)
+                last=self.sim.last.get(instrument)
+                if reserved is None or last is None or not 0<=now-last<=self.risk.limits.max_age_ms:
+                    self.risk.halted=True
+                    for item in self.meta.values(): self.sim.cancel(item['entry'])
+                    self.persist()
+                    return Decision(False,'unreconciled_or_stale_exposure')
+                mark=self.marks[instrument]; side=1 if p.quantity>0 else -1
+                stop=D(m['stop']); slip=D(m.get('slippage','0'))
+                stopfill=stop*(1-side*slip)
+                residual=abs(p.quantity)*max(D(0),side*(mark-stopfill)+stopfill*self.sim.fee)
+                remaining=(entry.quantity-entry.filled)/entry.quantity if entry.status in ('open','partial') else D(0)
+                risk=max(D(0),residual+reserved.risk*remaining-reserved.risk)
+                notional=max(D(0),abs(p.quantity)*mark+reserved.notional*remaining-reserved.notional)
+                excess.append(Exposure('marked:'+entry.id,instrument,reserved.group,risk,notional,D(0)))
+            a=self.account(); self.peak=max(self.peak,a['equity']); s=Snapshot(a['equity'],self.peak,a['free_margin'],now,True,True,True,tuple(excess))
             d=self.risk.reserve(s,request,now)
             if not d.accepted: return d
             try:
                 self.sim.submit(Order(request.id,request.instrument,request.side,d.lots*request.base_per_lot,now,request.price*(1+request.side*request.slippage)))
-                self.meta[request.instrument]=dict(entry=request.id,stop=str(request.stop),target=str(target),leverage=str(request.leverage),exit=None)
+                self.meta[request.instrument]=dict(entry=request.id,stop=str(request.stop),target=str(target),leverage=str(request.leverage),slippage=str(request.slippage),exit=None)
                 self.marks[request.instrument]=request.price; self.persist(); return d
             except Exception:
                 self.sim.halt(); self.risk.halted=True; raise
