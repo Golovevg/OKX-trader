@@ -111,6 +111,31 @@ class ShellTests(unittest.TestCase):
                 self.assertFalse(client.get(endpoint).json()["available"])
                 self.assertEqual(client.post(endpoint+"/pause",headers=headers).status_code,503)
 
+    def test_demo_observation_is_opt_in_and_local(self):
+        from unittest.mock import patch
+        client=TestClient(app,base_url="http://127.0.0.1:8080")
+        endpoint="/api/engine/demo/account"
+        headers={"X-Paper-Control":"1"}
+        env={"OKX_DEMO_READ_ENABLED":"1","OKX_DEMO_API_KEY":"test","OKX_DEMO_API_SECRET":"test","OKX_DEMO_API_PASSPHRASE":"test"}
+        with patch.dict("os.environ",env),patch("demo_adapter.read_demo_account",return_value={"mode":"demo","read_connected":True,"execution_available":False,"live_trading":False}) as read:
+            self.assertEqual(client.get(endpoint).status_code,403)
+            self.assertEqual(client.get(endpoint,headers={**headers,"Sec-Fetch-Site":"cross-site"}).status_code,403)
+            r=client.get(endpoint,headers=headers)
+            self.assertEqual(r.status_code,200)
+            self.assertEqual(r.headers["cache-control"],"no-store")
+            self.assertFalse(r.json()["execution_available"])
+            read.assert_called_once()
+        with patch.dict("os.environ",{"OKX_DEMO_READ_ENABLED":"0"}):
+            self.assertEqual(client.get(endpoint,headers=headers).status_code,503)
+
+    def test_stale_revision_rejected_before_bridge(self):
+        from unittest.mock import patch
+        client=TestClient(app,base_url="http://127.0.0.1:8080")
+        headers={"Origin":"http://127.0.0.1:8080","X-Paper-Control":"1","X-Config-Revision":"1"}
+        with patch("backend.load_trading_config",return_value={"allocation_complete":True,"draft":{"mode":"paper","revision":2}}),patch("backend.paper_bridge") as bridge:
+            self.assertEqual(client.post("/api/engine/paper/control/apply",headers=headers).status_code,409)
+            bridge.assert_not_called()
+
     def test_no_trade_route(self):
         self.assertEqual(self.client.post("/api/trade").status_code, 404)
 
