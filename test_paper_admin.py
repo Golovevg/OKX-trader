@@ -15,3 +15,30 @@ class AdminTests(unittest.TestCase):
   self.c.pending=[('decision',{'index':1})]; self.c.flush(); self.assertEqual(self.a.events,[('decision',{'index':1})]); self.assertEqual(json.loads(self.c.journal.read_text()),[])
  def test_http(self):
   s=ThreadingHTTPServer(('127.0.0.1',0),admin_handler(self.c)); Thread(target=s.serve_forever,daemon=True).start(); self.addCleanup(s.server_close); self.addCleanup(s.shutdown); u=f'http://127.0.0.1:{s.server_port}/settings'; self.assertIn(b'Rollback',urlopen(u).read()); self.assertRaises(HTTPError,urlopen,Request(u,data=b'token=wrong&action=apply'))
+
+ def test_fill_archive_only_new_immutable_events(self):
+  from decimal import Decimal as D
+  from execution_sim import Order
+  r=self.c.runtime
+  r.sim.submit(Order('test','BTC',1,D(2),100))
+  r.sim.tick('BTC',101,D(99),D(100),D(1))
+  self.c.collect(); self.c.flush()
+  r.sim.tick('BTC',102,D(99),D(100),D(1))
+  self.c.collect(); self.c.flush()
+  self.c.collect(); self.c.flush()
+  fills=[p for k,p in self.a.events if k=='fill']
+  self.assertEqual(len(fills),2)
+  self.assertNotIn('order',fills[0])
+  self.assertEqual(fills[0]['fill']['timestamp_ms'],101)
+  self.assertEqual(fills[1]['fill']['timestamp_ms'],102)
+ def test_rolling_audit_sequence(self):
+  scanner=self.c.cycle.scanner
+  scanner.audit=[('first','accepted')]; scanner.audit_sequence=1
+  self.c.collect(); self.c.flush()
+  scanner.audit=[('second','rejected')]; scanner.audit_sequence=2
+  self.c.collect(); self.c.flush()
+  decisions=[p for k,p in self.a.events if k=='decision']
+  self.assertEqual([p['index'] for p in decisions],[0,1])
+  self.assertEqual(decisions[0]['session'],decisions[1]['session'])
+  scanner.audit=[('lost','accepted')]; scanner.audit_sequence=5
+  with self.assertRaises(ValueError): self.c.collect()
