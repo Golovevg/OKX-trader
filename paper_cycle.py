@@ -15,6 +15,33 @@ class PaperCycle:
         self.rules=tuple(self.scanner.rules)
         if any(r.interval_ms not in BARS.values() or r.instrument not in specs for r in self.rules):
             raise ValueError('missing specification or unsupported interval')
+    def history(self, instrument, interval, required):
+        bar=next(k for k,v in BARS.items() if v==interval)
+        rows=self.get('/api/v5/market/candles',dict(instId=instrument,bar=bar,limit='300'))
+        end=(self.clock()//interval)*interval
+        found={}
+        def add(page):
+            for r in page:
+                if len(r)!=9: raise ValueError('invalid candle schema')
+                t=int(r[0])
+                if r[8]=='1' and t+interval<=end:
+                    if t in found and found[t]!=r: raise ValueError('conflicting candle')
+                    found[t]=r
+        add(rows)
+        if not found: raise ValueError('empty history')
+        # Fetch only as many older pages as the configured warmup requires.
+        while len(found)<required:
+            cursor=min(found)
+            page=self.get('/api/v5/market/history-candles',dict(instId=instrument,bar=bar,after=str(cursor),limit='100'))
+            if not page or min(int(r[0]) for r in page)>=cursor: raise ValueError('insufficient strategy history')
+            before=len(found)
+            add(page)
+            if len(found)==before: raise ValueError('history pagination stalled')
+        ordered=[found[t] for t in sorted(found)]
+        if not validate(ordered,bar,int(ordered[0][0]),end)['complete']:
+            raise ValueError('invalid or stale history')
+        return ordered
+
     def step(self):
         histories={}; quotes={}; sizes={}; error=None
         errors=[]
@@ -44,15 +71,8 @@ class PaperCycle:
         if not self.runtime.risk.halted and not self.runtime.sim.halted:
             try:
                 for i,interval in sorted({(r.instrument,r.interval_ms) for r in self.rules}):
-                    bar=next(k for k,v in BARS.items() if v==interval)
-                    rows=self.get('/api/v5/market/candles',dict(instId=i,bar=bar,limit='300'))
-                    rows=sorted((r for r in rows if r[8]=='1'),key=lambda r:int(r[0]))
-                    if not rows: raise ValueError('empty history')
-                    start=int(rows[0][0]); end=int(rows[-1][0])+interval
-                    if end>self.clock() or not validate(rows,bar,start,end)['complete']: raise ValueError('invalid history')
                     required=max(self.scanner.minimum[(r.instrument,r.strategy,r.interval_ms)] for r in self.rules if r.instrument==i and r.interval_ms==interval)
-                    if len(rows)<required: raise ValueError('insufficient strategy history')
-                    histories[i,interval]=rows
+                    histories[i,interval]=self.history(i,interval,required)
                 now=self.clock()
                 if any(not 0<=now-q.timestamp<=self.runtime.risk.limits.max_age_ms for q in quotes.values()): raise ValueError('stale quote')
                 self.scanner.scan(histories,quotes,now)
