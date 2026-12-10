@@ -2,8 +2,10 @@ name: okx-trader-ui
 services:
   ui:
     profiles: ["ui"]
-    build: .
-    image: okx-trader-ui:0.1.0
+    build:
+      context: ..
+      dockerfile: ui/Dockerfile
+    image: okx-trader-ui:0.1.1
     platform: linux/amd64
     init: true
     read_only: true

@@ -1,13 +1,13 @@
 FROM node:22-bookworm-slim AS build
 WORKDIR /src
-COPY package.json tsconfig.json index.html ./
-COPY src ./src
+COPY ui/package.json ui/tsconfig.json ui/index.html ./
+COPY ui/src ./src
 RUN npm install --no-audit --no-fund && npm run build
 FROM python:3.12-slim
 WORKDIR /app
-COPY requirements.txt .
+COPY ui/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY backend.py .
+COPY ui/backend.py ui/strategy_catalog.py strategies.py ./
 COPY --from=build /src/dist ./dist
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER 10001:10001
