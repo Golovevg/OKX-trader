@@ -28,3 +28,17 @@ def reply(update, *, allowed_users, chat_id, status, metrics=None):
         except (InvalidOperation,ValueError): continue
         if n.is_finite() and abs(n)<=Decimal('1e15'): lines.append(f'{key}: {n:.4f}')
     return '\n'.join(lines)
+
+
+def observed_reply(update, *, allowed_users, chat_id, observation):
+    """Use the same validated, read-only observation as the research UI."""
+    state=observation.get('engine_observation',{}) if isinstance(observation,dict) else {}
+    valid=state.get('state') in ('recent_report','paused','halted','error_reported')
+    paused=state.get('paused')
+    status={'mode':'research','paused':paused} if valid and type(paused) is bool else None
+    answer=reply(update,allowed_users=allowed_users,chat_id=chat_id,status=status)
+    if answer is None or status is None: return answer
+    command=update['message']['text'].strip()
+    if command in ('/status','/health'):
+        answer+='\nPaper observation: '+state['state']+'\nProcess liveness: not independently checked.'
+    return answer
