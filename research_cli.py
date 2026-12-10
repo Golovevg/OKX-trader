@@ -33,6 +33,7 @@ def research(manifest, output, progress=None):
     manifest=Path(manifest).resolve(); output=Path(output).resolve()
     m=load_json(manifest); root=manifest.parent; hashes={str(manifest):digest(manifest)}
     evaluation=m.get('evaluation')
+    settings=m['settings']
     if m['mode']!='scenario':
         raise ValueError('only scenario research supported; no exchange-verified historical specs or mark price')
     start,end,holdout=(timestamp(m[k]) for k in ('start','end','holdout_start'))
@@ -97,7 +98,7 @@ def research(manifest, output, progress=None):
                 raise ValueError('invalid combination candidate')
             candidates.append(rule)
         else:candidates.append(c)
-    settings=m['settings']; limits=Limits(**{k:int(v) if k=='max_age_ms' else D(str(v)) for k,v in m.get('limits',{}).items()})
+    limits=Limits(**{k:int(v) if k=='max_age_ms' else D(str(v)) for k,v in m.get('limits',{}).items()})
     if evaluation is None:
         result=run(histories,candidates,train=settings['train'],test=settings['test'],warmup=settings['warmup'],holdout_start=holdout,min_trades=settings.get('min_trades',3),initial=D(str(settings.get('initial','100'))),limits=limits,min_sharpe=1.0,progress=progress)
     else:
