@@ -141,6 +141,16 @@ def launch_paper():
         except (OSError,ValueError,KeyError):
             raise HTTPException(503,"Paper launch not confirmed") from None
 
+@app.get("/api/engine/demo/account")
+def demo_account():
+    from demo_adapter import read_demo_account
+    if os.getenv("OKX_DEMO_READ_ENABLED")!="1":
+        raise HTTPException(503,"Demo account reading not configured")
+    try:
+        return read_demo_account(os.environ["OKX_DEMO_API_KEY"],os.environ["OKX_DEMO_API_SECRET"],os.environ["OKX_DEMO_API_PASSPHRASE"],os.getenv("OKX_DEMO_API_BASE","https://openapi.okx.com"))
+    except (KeyError,ValueError,RuntimeError,ArithmeticError):
+        raise HTTPException(503,"Demo account observation unavailable") from None
+
 @app.get("/api/engine/{mode}/control")
 def engine_control_status(mode:Literal["paper","demo","live"]):
     if mode!="paper": return {"mode":mode,"available":False,"reason":"execution_adapter_not_integrated","paused":None,"halted":None,"live_trading":False}
