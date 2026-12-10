@@ -53,6 +53,8 @@ class EvaluationQueueTests(unittest.TestCase):
             self.assertEqual(Decimal(j["summary"]["final"]),Decimal("100"))
             self.assertEqual(j["summary"]["mode"],kind+"_scenario")
             self.assertNotIn("comparison_scope",j["summary"])
+            self.assertFalse(j["summary"]["fixed_candidate_qualified"])
+            self.assertEqual(j["summary"]["fixed_candidate_trade_count"],0)
         with self.assertRaises(ValueError):enqueue_evaluation(self.source,"holdout","baseline")
     def test_changed_candidate_cannot_reuse_holdout(self):
         enqueue_evaluation(self.source,"holdout","baseline")
