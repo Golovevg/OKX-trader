@@ -49,6 +49,7 @@ def dashboard_handler(console):
     class Handler(handler(console)):
         def do_GET(self):
             if not self.valid_host(): return self.send(403,'Forbidden')
+            if self.path=='/bridge/status': return super().do_GET()
             if self.path!='/': return self.send(404,'Not found')
             self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"); self.end_headers(); self.wfile.write(render(console.snapshot(),console.token).encode())
     return Handler
