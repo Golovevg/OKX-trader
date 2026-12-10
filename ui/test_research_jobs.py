@@ -86,3 +86,28 @@ class ResearchJobsTests(unittest.TestCase):
         self.assertEqual(jobs()[0]["status"],"interrupted")
         self.assertIsNone(claim())
         self.assertEqual(retry(ident)["status"],"queued")
+
+
+    def test_batch_rollback_removes_only_new_directories(self):
+        self.prepare()
+        p=save_experiment(Experiment(name="rollback",strategy="momentum",assets=["BTC"],timeframes=["5m"],markets=["MARGIN"],risks_pct=[0.5,1]))
+        existing=enqueue(self.plan["id"])["id"]
+        root=self.root/"results"
+        from research_jobs import event
+        def fail_second(c, ident, status, detail=None):
+            event(c,ident,status,detail)
+            if c.execute("SELECT COUNT(*) FROM research_jobs").fetchone()[0]==3:
+                raise RuntimeError("injected queue failure")
+        with patch("research_jobs.event",side_effect=fail_second):
+            with self.assertRaises(RuntimeError):enqueue(p["id"])
+        self.assertEqual({x["id"] for x in jobs()},{existing})
+        self.assertEqual({x.name for x in root.iterdir()},{existing})
+
+    def test_retry_rollback_removes_new_directory(self):
+        self.prepare()
+        ident=enqueue(self.plan["id"])["id"]
+        cancel(ident)
+        with patch("research_jobs.event",side_effect=RuntimeError("injected event failure")):
+            with self.assertRaises(RuntimeError):retry(ident)
+        self.assertEqual({x["id"] for x in jobs()},{ident})
+        self.assertEqual({x.name for x in (self.root/"results").iterdir()},{ident})
