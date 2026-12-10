@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import time
+from math import isfinite
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -72,6 +73,20 @@ def registry():
     except (OSError,sqlite3.Error):
         return None
 
+def validated_performance(p):
+    if not isinstance(p,dict): return None
+    counts=('window','checkpoint_successes','checkpoint_failures','checkpoint_samples')
+    if any(type(p.get(k)) is not int or p[k]<0 for k in counts) or p['window']<1 or p['checkpoint_samples']>min(p['window'],p['checkpoint_successes']): return None
+    def nonnegative(v): return type(v) in (int,float) and isfinite(v) and v>=0
+    durations=('checkpoint_last_ms','checkpoint_p95_ms','process_sample_age_ms')
+    if any(p.get(k) is not None and not nonnegative(p[k]) for k in durations): return None
+    proc=p.get('process')
+    if proc is not None:
+        fields=('cpu_seconds','peak_rss_bytes','rss_bytes','write_bytes','output_blocks')
+        if not isinstance(proc,dict) or not nonnegative(proc.get('cpu_seconds')) or any(proc.get(k) is not None and (type(proc[k]) is not int or proc[k]<0) for k in fields[1:]): return None
+        proc={k:proc.get(k) for k in fields}
+    return {**{k:p[k] for k in counts},**{k:p.get(k) for k in durations},'process':proc}
+
 def engine_observation(s,bridge=None,probe_state='not_configured'):
     # A persisted observation is not a process liveness or exchange check.
     state=s['state']
@@ -85,7 +100,7 @@ def engine_observation(s,bridge=None,probe_state='not_configured'):
             elif s.get('checkpoint_match') is not True: state='unverified_report'
     result=dict(state=state,report_state=state,timestamp=s['timestamp'],age_seconds=s['age_seconds'],source='paper_report',paused=s['paused'],liveness_verified=False,snapshot_consistency=s.get('snapshot_consistency','unverified'),checkpoint_match=s.get('checkpoint_match'),
                 process_state=probe_state,worker_alive=None,shutdown_requested=None,bridge_paused=None,bridge_halted=None,bridge_error_present=None,archive_ok=None,
-                cycle_in_progress=None,cycle_elapsed_ms=None,last_cycle_age_ms=None,last_cycle_duration_ms=None,interval_ms=None)
+                cycle_in_progress=None,cycle_elapsed_ms=None,last_cycle_age_ms=None,last_cycle_duration_ms=None,interval_ms=None,performance=None)
     if bridge is None: return result
     flags=('paused','halted','worker_alive','shutdown_requested','error_present','cycle_in_progress')
     times=('cycle_elapsed_ms','last_cycle_age_ms','last_cycle_duration_ms')
@@ -93,6 +108,7 @@ def engine_observation(s,bridge=None,probe_state='not_configured'):
         result['process_state']='invalid_bridge'
         return result
     result.update(source='paper_bridge_and_report',liveness_verified=True,process_state='responding',worker_alive=bridge['worker_alive'],shutdown_requested=bridge['shutdown_requested'],bridge_paused=bridge['paused'],bridge_halted=bridge['halted'],bridge_error_present=bridge['error_present'],archive_ok=bridge.get('archive_ok'),cycle_in_progress=bridge['cycle_in_progress'],interval_ms=bridge['interval_ms'],**{k:bridge.get(k) for k in times})
+    result['performance']=validated_performance(bridge.get('performance'))
     # Process response proves reachability, not healthy trading or a fresh poll.
     if bridge['shutdown_requested']: result['process_state']='shutdown_requested'
     elif not bridge['worker_alive']: result['process_state']='worker_stopped'

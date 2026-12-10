@@ -5,6 +5,8 @@ from financial_model import funding
 from recovery import checksummed, record_row
 from runtime_history import History, preview
 from runtime_cache import bind_runtime, DiskMap
+from runtime_telemetry import RuntimeTelemetry
+from time import monotonic_ns
 import sqlite3
 
 class MultiRuntime(ContinuousRuntime):
@@ -12,6 +14,7 @@ class MultiRuntime(ContinuousRuntime):
         if type(max_positions) is not int or max_positions<1: raise ValueError('max_positions')
         self.path=Path(path); self.store=store; self.lock=RLock(); self.max_positions=max_positions
         self.risk=RiskEngine(limits); self.sim=ExecutionSimulator(); self.ledger=Ledger(capital)
+        self.telemetry=RuntimeTelemetry()
         self.cash_events={}; self._pending_cash={}; self._cash_total=D(0); self.meta={}; self.marks={}; self.peak=capital; self.recovered=False
         self.history=History(self.path); self._history_head=None; self._saved_fills=0; self._saved_orders=0
         backup=self.path.with_name(self.path.name+'.bak')
@@ -98,6 +101,13 @@ class MultiRuntime(ContinuousRuntime):
             if 'cash_count' in s: s['cash_events']=History(path).load_cash(s['history_head'])
         return s
     def persist(self,*,clean_shutdown=False):
+        started=monotonic_ns(); success=False
+        try:
+            digest=self._persist(clean_shutdown=clean_shutdown)
+            success=True
+            return digest
+        finally: self.telemetry.checkpoint(started,success)
+    def _persist(self,*,clean_shutdown=False):
         if clean_shutdown and (self.store.status().get('paused') is not True or self.risk.halted or self.sim.halted or self.meta or self.marks or self.risk.pending or any(p.quantity for p in self.ledger.positions.values()) or self.sim.active or not self.healthy_account()):
             raise ValueError('clean shutdown requires paused flat healthy engine')
         try:
