@@ -63,7 +63,7 @@ def valid(*xs):
 class RiskEngine:
     def __init__(self, limits=Limits()):
         l=limits
-        if not valid(l.risk,l.total_risk,l.leverage,l.drawdown,l.group_risk) or not (0<l.risk<=D('.02') and l.risk<=l.total_risk<=1 and 0<l.group_risk<=l.total_risk and 1<=l.leverage<=10 and 0<l.drawdown<=D('.15') and l.max_age_ms>0):
+        if not valid(l.risk,l.total_risk,l.leverage,l.drawdown,l.group_risk) or not (0<l.risk<=D('.02') and l.risk<=l.total_risk<=1 and 0<l.group_risk<=l.total_risk and 1<=l.leverage<=10 and 0<l.drawdown<=D('.15') and type(l.max_age_ms) is int and l.max_age_ms>0):
             raise ValueError('invalid limits')
         self.limits=l; self.pending={}; self.seen=set(); self.halted=False; self.lock=RLock()
 
@@ -84,10 +84,10 @@ class RiskEngine:
         def reject(reason): return Decision(False,reason)
         gate=self.account_gate(s)
         if gate is not None:return gate
-        if not (s.connected and s.reconciled and s.stops_confirmed): return reject('unsafe_state')
-        if not (0<=now-s.timestamp_ms<=l.max_age_ms and 0<=now-r.quote_ms<=l.max_age_ms): return reject('stale')
+        if not (s.connected is True and s.reconciled is True and s.stops_confirmed is True): return reject('unsafe_state')
+        if not (all(type(v) is int for v in (now,s.timestamp_ms,r.quote_ms)) and 0<=now-s.timestamp_ms<=l.max_age_ms and 0<=now-r.quote_ms<=l.max_age_ms): return reject('stale')
         if not all((r.id,r.instrument,r.group)) or r.id in self.seen: return reject('duplicate_or_invalid_id')
-        if not valid(r.price,r.stop,r.lot_step,r.min_lots,r.base_per_lot,r.leverage,r.fee,r.slippage) or not (r.side in (-1,1) and r.price>0 and r.stop>0 and r.side*(r.price-r.stop)>0 and min(r.lot_step,r.min_lots,r.base_per_lot)>0 and 1<=r.leverage<=l.leverage and 0<=r.fee<1 and 0<=r.slippage<1): return reject('invalid_order')
+        if not valid(r.price,r.stop,r.lot_step,r.min_lots,r.base_per_lot,r.leverage,r.fee,r.slippage) or not (type(r.side) is int and r.side in (-1,1) and r.price>0 and r.stop>0 and r.side*(r.price-r.stop)>0 and min(r.lot_step,r.min_lots,r.base_per_lot)>0 and 1<=r.leverage<=l.leverage and 0<=r.fee<1 and 0<=r.slippage<1): return reject('invalid_order')
         existing=list(s.exposures)
         ids={e.id for e in existing}
         if len(ids)!=len(existing) or any(not e.id or not e.instrument or not e.group or not valid(e.risk,e.notional,e.margin) or min(e.risk,e.notional,e.margin)<0 for e in existing): return reject('invalid_exposure')
