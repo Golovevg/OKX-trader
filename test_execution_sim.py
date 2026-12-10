@@ -56,3 +56,20 @@ class ExecutionTests(unittest.TestCase):
             self.s.tick_book('BTC',110,[(D(100),D(1))],[(D(100),D(1))])
         self.assertNotIn('BTC',self.s.last)
         self.assertFalse(self.s.orders)
+
+    def test_active_index_preserves_history_and_recovery(self):
+        from recovery import encode,decode
+        self.s.submit(self.order('a'))
+        self.s.submit(self.order('b'))
+        self.tick(110,2)
+        self.assertEqual(self.s.active,{'b'})
+        self.assertEqual(len(self.s.orders),2)
+        self.s.cancel('b')
+        self.assertFalse(self.s.active)
+        self.s.submit(Order('c','BTC',1,D(2),110))
+        self.assertEqual(self.s.active,{'c'})
+        restored=decode(encode(self.s))
+        self.assertFalse(restored.active)
+        self.assertTrue(restored.halted)
+        self.assertEqual(len(restored.orders),3)
+        self.assertEqual(restored.fills,self.s.fills)
