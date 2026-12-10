@@ -48,3 +48,11 @@ class ExecutionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.s.tick_book('BTC',110,[(D(99),D(1))],asks)
         self.assertNotIn('BTC',self.s.last)
+
+    def test_locked_book_and_boolean_direction_rejected(self):
+        with self.assertRaises(ValueError):
+            self.s.submit(self.order(side=True))
+        with self.assertRaises(ValueError):
+            self.s.tick_book('BTC',110,[(D(100),D(1))],[(D(100),D(1))])
+        self.assertNotIn('BTC',self.s.last)
+        self.assertFalse(self.s.orders)
