@@ -1,6 +1,6 @@
 # OKX-trader v0.2.2
 
-Unified research and local paper-simulation release. Python 3.11+. Intended target: Intel Mac mini, macOS, 16 GB RAM. No real trading, exchange trading keys or private order requests. This is not a production or profitability-certified release.
+Unified research and local paper-simulation stabilization candidate. Python 3.11+. Intended target: Intel Mac mini, macOS, 16 GB RAM. No real trading, exchange trading keys or private order requests. This is not a production or profitability-certified release.
 
 ## Install and test
 
@@ -45,7 +45,7 @@ python paper_dashboard.py --config paper_config.json --directory paper_state --p
 
 Review the refreshed instrument values before running. Open http://127.0.0.1:8765 on the Mac. The initial state is paused; the service polls public quotes, and Start enables simulated entries only. The example uses 100 USDT, BTC/ETH linear swaps and 15-minute rules, with conservative leverage; it is not the complete seven-asset, five-timeframe configuration. Keep a single process per state directory. Do not delete a checkpoint to bypass a recovery halt. Emergency exits depend on valid subsequent quotes; network delays and gaps remain possible. Do not expose this service directly to the internet.
 
-The separate `paper_admin.py` interface requires a running PostgreSQL instance, `psycopg`, and a locally configured `PAPER_DATABASE_DSN`. Do not commit credentials. Real database integration and recovery acceptance remain outstanding. Telegram is an offline command router; the analyst uses local rules and a provider interface. Neither has a connected external service. The demo adapter builds and validates protocol messages offline; optional signed account observations are read-only and cannot transmit orders.
+The separate `paper_admin.py` interface requires a running PostgreSQL instance, `psycopg`, and a locally configured `PAPER_DATABASE_DSN`. Do not commit credentials. Disposable PostgreSQL integration and SIGKILL replay tests pass in CI; deployment on the target Mac and full backup/restore acceptance remain outstanding. Telegram transport and notifications are deferred by agreement beyond G1; the existing offline command router remains. the analyst uses local rules and a provider interface. Neither has a connected external service. The demo adapter builds and validates protocol messages offline; optional signed account observations are read-only and cannot transmit orders.
 
 ## G1 stabilization branch: native UI control
 
@@ -62,11 +62,19 @@ Launch does not enable entries. Start enables entries only in the paper simulato
 
 Optional demo account observations require `OKX_DEMO_READ_ENABLED=1` and separate read-only demo API credentials in `OKX_DEMO_API_KEY`, `OKX_DEMO_API_SECRET` and `OKX_DEMO_API_PASSPHRASE`. Use the correct official regional API host. These observations are not an atomic reconciliation, and no demo or live order transmission is enabled. Never use live credentials here.
 
+## G1 architecture and operations
+
+- [Current architecture](02_Architecture.md) — implemented components, modes and boundaries (G1-008).
+- [Storage decision](ADR-G1-045.md) — authoritative local checkpoint and SQLite history, PostgreSQL Admin audit, transaction boundaries and failure modes.
+- [Operations and recovery](G1_Operations.md) — safe startup/shutdown, coherent backups, restart and regression/profile commands.
+
+The current state format includes `state.json.history.sqlite`: copying JSON alone is not a valid complete backup. Back up the entire stopped state directory and associated research/archival stores. Managed native UI launches the dashboard, not PostgreSQL Admin. Do not mix deployment modes or use live credentials. Local monitoring distinguishes persisted observations, the authenticated process and the worker; unavailable values are not represented as zero. Full macOS CI and target acceptance remain pending.
+
 ## Release boundaries
 
-The release includes all 79 Python files from the reconciled baseline, including historical compatibility modules and regression tests. The seven intermediate duplicate/older Python copies on Drive are intentionally excluded: the current canonical modules contain their later changes. Historical audit reports remain for provenance and are not current status reports. The root duplicate CI YAML has been removed; the workflow under `.github/workflows/` remains.
+The original v0.2.2 baseline included 79 Python files; the stabilization branch contains subsequent fixes and regression tests. The seven intermediate duplicate/older Python copies on Drive are intentionally excluded: the current canonical modules contain their later changes. Historical audit reports remain for provenance and are not current status reports. The root duplicate CI YAML has been removed; the workflow under `.github/workflows/` remains.
 
-Actual market data, historical contract specifications, mark-price and liquidation modelling, final holdout validation, complete funding/borrow reconciliation, PostgreSQL, actual macOS deployment, networked demo and sustained paper acceptance remain to be verified or completed. Test success does not establish trading profitability or guarantee a drawdown limit. Real trading remains disabled.
+Actual market data, historical contract specifications, mark-price and liquidation modelling, final holdout validation, complete funding/borrow reconciliation, target PostgreSQL deployment and backup/restore, actual macOS deployment, networked demo and sustained paper acceptance remain to be verified or completed. Test success does not establish trading profitability or guarantee a drawdown limit. Real trading remains disabled.
 
 ## Docker deployment (Intel Mac mini)
 
