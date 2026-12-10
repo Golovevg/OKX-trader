@@ -54,8 +54,15 @@ def simulate(rows, signals, bar, cfg, carry):
                 stopfill=stop*(1-d*cfg.slippage)
                 unitrisk=dist+abs(stopfill-stop)+cfg.fee*(fill+stopfill)
                 q=min(cash*cfg.risk/unitrisk,cash/(fill*(1/cfg.leverage+cfg.fee)))
-                fee=q*fill*cfg.fee; cash-=fee; fees+=fee; slip+=q*abs(fill-o)
-                pos=dict(d=d,q=q,entry=fill,stop=stop,ts=ts,fee=fee,carry=0.,borrow=max(0,q*fill-q*fill/cfg.leverage))
+                # Previous completed candle is the only volume known at entry.
+                # For linear swaps volCcy is base currency; for margin vol is base.
+                # This is an upper bound proxy, not a liquidity guarantee.
+                previous_volume=float(rows[i-1][6 if cfg.market=='swap' else 5])
+                if not isfinite(previous_volume): raise ValueError('invalid volume')
+                q=min(q,previous_volume)
+                if q>0:
+                    fee=q*fill*cfg.fee; cash-=fee; fees+=fee; slip+=q*abs(fill-o)
+                    pos=dict(d=d,q=q,entry=fill,stop=stop,ts=ts,fee=fee,carry=0.,borrow=max(0,q*fill-q*fill/cfg.leverage))
         if pos:
             d=pos['d']; stop=pos['stop']; adverse=l if d==1 else h
             if (d==1 and l<=stop) or (d==-1 and h>=stop):
@@ -70,4 +77,4 @@ def simulate(rows, signals, bar, cfg, carry):
         if pos and (halted or i==len(rows)-1): close(c,ts,'drawdown' if halted else 'end')
         mark(c); curve.append((ts,equity(c)))
     wins=sum(t['net'] for t in trades if t['net']>0); losses=-sum(t['net'] for t in trades if t['net']<0)
-    return dict(final=cash,return_pct=100*(cash/cfg.initial-1),max_dd=dd,halted=halted,fees=fees,slippage=slip,carry=fin,trades=trades,equity=curve,profit_factor=wins/losses if losses else None,win_rate=sum(t['net']>0 for t in trades)/len(trades) if trades else None,conditional_costs=cfg.conditional_costs)
+    return dict(final=cash,return_pct=100*(cash/cfg.initial-1),max_dd=dd,halted=halted,fees=fees,slippage=slip,carry=fin,trades=trades,equity=curve,profit_factor=wins/losses if losses else None,win_rate=sum(t['net']>0 for t in trades)/len(trades) if trades else None,conditional_costs=cfg.conditional_costs,entry_volume_model='previous_closed_bar_base_volume_upper_bound',exit_liquidity_modeled=False)
