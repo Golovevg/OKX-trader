@@ -53,3 +53,18 @@ class ConsoleTests(unittest.TestCase):
   self.assertTrue(r['paused'])
   self.assertTrue(r['halted'])
   self.assertEqual(r['error'],'RuntimeError')
+
+ def test_authenticated_bridge(self):
+  self.r.bridge_token='x'*40
+  s=ThreadingHTTPServer(('127.0.0.1',0),handler(self.r))
+  t=Thread(target=s.serve_forever,daemon=True);t.start();self.addCleanup(s.server_close);self.addCleanup(s.shutdown)
+  url=f'http://127.0.0.1:{s.server_port}/bridge/'
+  self.assertRaises(HTTPError,urlopen,url+'status')
+  def call(action):
+   return json.loads(urlopen(Request(url+action,headers={'Authorization':'Bearer '+'x'*40},data=None if action=='status' else b'')).read())
+  self.assertTrue(call('status')['paused'])
+  self.assertFalse(call('start')['paused'])
+  self.assertTrue(call('pause')['paused'])
+  self.assertTrue(call('emergency')['halted'])
+  self.assertRaises(HTTPError,call,'start')
+  self.assertFalse(call('status')['live_trading'])
