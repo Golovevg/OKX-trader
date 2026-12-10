@@ -230,6 +230,17 @@ def events(ident):
 def recover():
     with closing(db()) as c,c:
         c.execute("BEGIN IMMEDIATE")
+        # Enqueue/retry/evaluation hold the same write lock while creating files.
+        # Remove only UUID-shaped orphan directories, never registered jobs.
+        registered={r[0] for r in c.execute("SELECT id FROM research_jobs")}
+        root=job_dir()
+        if root.is_dir():
+            for dest in root.iterdir():
+                if (len(dest.name)==32 and all(ch in "0123456789abcdef" for ch in dest.name)
+                        and dest.name not in registered and dest.is_dir() and not dest.is_symlink()):
+                    # Preserve unexpected content for manual investigation.
+                    if all(p.name=="manifest.json" and p.is_file() and not p.is_symlink() for p in dest.iterdir()):
+                        shutil.rmtree(dest)
         for ident,status in c.execute("SELECT id,status FROM research_jobs WHERE status IN ('running','cancelling')").fetchall():
             state="cancelled" if status=="cancelling" else "interrupted"
             c.execute("UPDATE research_jobs SET status=?,updated=?,message='Worker restarted' WHERE id=?",(state,time.time(),ident))
