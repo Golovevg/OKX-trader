@@ -40,7 +40,9 @@ class Admin(Dashboard):
         start=sequence-len(audit)
         if self.audit_seen<start: raise ValueError('unarchived audit window lost')
         events.extend(('decision',dict(session=self.audit_session,index=start+i,decision=a)) for i,a in enumerate(audit) if start+i>=self.audit_seen)
-        self.pending.extend(events); atomic_write(self.journal,canonical(self.pending)); self.audit_seen=sequence; self.fill_offset=len(r.sim.fills)
+        pending=self.pending+events
+        atomic_write(self.journal,canonical(pending))
+        self.pending=pending; self.audit_seen=sequence; self.fill_offset=len(r.sim.fills)
     def archive_failure(self,exc):
         with self.lock:
             self.db_ok=False
