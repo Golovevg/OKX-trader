@@ -1,11 +1,12 @@
 """Research UI shell. No trading endpoints or credentials."""
 from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import os
 from strategy_catalog import catalog
 from combinations import Combination, save, list_saved
+from experiments import Experiment, save_experiment, experiments
 
 ROOT = Path(__file__).resolve().parent
 app = FastAPI(title="OKX-trader UI", docs_url=None, redoc_url=None, openapi_url=None)
@@ -24,7 +25,7 @@ def status():
         "data": {"state": "unknown"},
         "trading_enabled": False,
         "mode": "research",
-        "version": os.getenv("OKX_UI_VERSION", "0.1.2"),
+        "version": os.getenv("OKX_UI_VERSION", "0.1.3"),
     }
 
 @app.get("/api/strategies")
@@ -38,6 +39,17 @@ def combinations():
 @app.post("/api/combinations", status_code=201)
 def create_combination(config: Combination):
     return save(config)
+
+@app.get("/api/experiments")
+def list_experiments():
+    return experiments()
+
+@app.post("/api/experiments", status_code=201)
+def create_experiment(plan: Experiment):
+    try:
+        return save_experiment(plan)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 DIST = ROOT / "dist"
 if DIST.is_dir():
