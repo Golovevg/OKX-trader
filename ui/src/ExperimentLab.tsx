@@ -66,7 +66,7 @@ export function ExperimentLab(){
  return <section className="panel library builder">
    <h2>План исследования</h2>
    <label>Название<input value={name} onChange={e=>setName(e.target.value)}/></label>
-   <label>Объект<select value={strategy} onChange={e=>setStrategy(e.target.value)}>{[["all","Все базовые стратегии"],["donchian","Donchian"],["ema_trend","EMA Trend"],["pullback","Trend Pullback"],["momentum","Time-Series Momentum"],["combination","Сохранённая комбинация"]].map(([id,t])=><option key={id} value={id}>{t}</option>)}</select></label>
+   <label>Объект<select aria-label="Объект" value={strategy} onChange={e=>setStrategy(e.target.value)}>{[["all","Все базовые стратегии"],["donchian","Donchian"],["ema_trend","EMA Trend"],["pullback","Trend Pullback"],["momentum","Time-Series Momentum"],["combination","Сохранённая комбинация"]].map(([id,t])=><option key={id} value={id}>{t}</option>)}</select></label>
    {strategy==="combination"&&<label>Комбинация<select value={combo} onChange={e=>setCombo(e.target.value)}>{combos.map(c=><option value={c.id} key={c.id}>{c.name} · {c.id.slice(0,8)}</option>)}</select></label>}
    <fieldset><legend>Активы</legend><div className="tabs">{assets.map(v=><button type="button" aria-pressed={a.includes(v)} key={v} onClick={()=>toggle(a,v,setA)}>{v}</button>)}</div></fieldset>
    <fieldset><legend>Рынки</legend><div className="tabs">{["SWAP","SPOT"].map(v=><button type="button" aria-pressed={markets.includes(v)} key={v} onClick={()=>toggle(markets,v,setMarkets)}>{v}</button>)}</div></fieldset>
