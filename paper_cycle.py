@@ -70,15 +70,37 @@ class PaperCycle:
                 except Exception as exc: fail(exc)
         if not self.runtime.risk.halted and not self.runtime.sim.halted:
             try:
-                for i,interval in sorted({(r.instrument,r.interval_ms) for r in self.rules}):
-                    required=max(self.scanner.minimum[(r.instrument,r.strategy,r.interval_ms)] for r in self.rules if r.instrument==i and r.interval_ms==interval)
-                    histories[i,interval]=self.history(i,interval,required)
+                keys=sorted({(r.instrument,r.interval_ms) for r in self.rules})
+                with ThreadPoolExecutor(max_workers=min(4,max(1,len(keys)))) as pool:
+                    pending={}
+                    for i,interval in keys:
+                        required=max(self.scanner.minimum[(r.instrument,r.strategy,r.interval_ms)] for r in self.rules if r.instrument==i and r.interval_ms==interval)
+                        pending[pool.submit(self.history,i,interval,required)]=(i,interval)
+                    for future in as_completed(pending):
+                        histories[pending[future]]=future.result()
+                now=self.clock()
+                # Slow history reads must not turn old prices into entry signals.
+                stale=[i for i,q in quotes.items() if not 0<=now-q.timestamp<=self.runtime.risk.limits.max_age_ms
+                       or any(q.timestamp<int(rows[-1][0])+interval for (name,interval),rows in histories.items() if name==i)]
+                if stale:
+                    with ThreadPoolExecutor(max_workers=min(8,len(stale))) as pool:
+                        pending={pool.submit(fetch,i):i for i in stale}
+                        for future in as_completed(pending):
+                            i=pending[future]; q,size=future.result()
+                            if not 0<=self.clock()-q.timestamp<=self.runtime.risk.limits.max_age_ms: raise ValueError('stale refreshed quote')
+                            quotes[i]=q
+                            if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,size)
                 now=self.clock()
                 if any(not 0<=now-q.timestamp<=self.runtime.risk.limits.max_age_ms for q in quotes.values()): raise ValueError('stale quote')
-                self.scanner.scan(histories,quotes,now)
+                # A bar boundary may have elapsed during collection; retry next cycle.
+                if any(int(rows[-1][0])+interval!=(now//interval)*interval for (_,interval),rows in histories.items()):
+                    return self.write_report(None)
+                if not self.runtime.risk.halted and not self.runtime.sim.halted:
+                    self.scanner.scan(histories,quotes,now)
             except Exception as exc: fail(exc)
         if errors: self.runtime.persist()
-        error='; '.join(errors) or None
+        return self.write_report('; '.join(errors) or None)
+    def write_report(self,error):
         report=dict(mode='offline_paper',timestamp=self.clock(),error=error,halted=self.runtime.risk.halted or self.runtime.sim.halted,account={k:str(v) for k,v in self.runtime.account().items()},audit=self.scanner.audit,positions={k:str(v.quantity) for k,v in self.runtime.ledger.positions.items()})
         atomic_write(self.report,canonical(report)); return report
     def run(self, interval=5):
