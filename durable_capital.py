@@ -47,10 +47,11 @@ class DurableCapital:
             c.execute("UPDATE capital_state SET halted=0 WHERE singleton=1")
     def halt(self):
         with self.transaction() as c:c.execute("UPDATE capital_state SET halted=1 WHERE singleton=1")
-    def reserve(self,intent,snapshot,now):
+    def reserve(self,intent,snapshot,now,*,expected_policy=None):
         with self.transaction() as c:
             policy,halted=c.execute("SELECT policy,halted FROM capital_state").fetchone()
             if halted or policy is None:return Decision(False,"persistent_halt_or_unconfigured")
+            if expected_policy is not None and policy!=encode({"weights":dict(expected_policy.weights),"reserve":expected_policy.reserve}):return Decision(False,"policy_changed")
             co=Coordinator(self.limits)
             p=json.loads(policy);co.configure(CapitalPolicy({Market(k):D(v) for k,v in p["weights"].items()},D(p["reserve"])),approved=True)
             for ident,market,raw,lots,state in c.execute("SELECT id,market,exposure,lots,state FROM capital_reservations"):
