@@ -31,7 +31,7 @@ class Session:
                 self.ping_at=None;self.last=self.clock();return
             p=json.loads(message) if isinstance(message,str) else message
             event=p.get("event")
-            if event in ("error","notice"):raise ValueError("Exchange session event")
+            if event in ("error","notice","channel-conn-count-error"):raise ValueError("Exchange session event")
             if event=="login":
                 if self.state!="login_pending" or p.get("code")!="0":raise ValueError("Login rejected")
                 self.state="authenticated"
@@ -41,6 +41,8 @@ class Session:
                 if channel not in CHANNELS or (channel!="account" and arg.get("instType")!="ANY"):raise ValueError("Subscription mismatch")
                 self.subscribed.add(channel)
                 if self.subscribed==set(CHANNELS):self.state="observing_unreconciled"
+            elif event=="channel-conn-count":
+                if p.get("channel") not in CHANNELS:raise ValueError("Unexpected channel count")
             elif event is None:
                 if self.state not in ("subscribing","observing_unreconciled"):raise ValueError("Unexpected data")
                 channel=p["arg"]["channel"]
