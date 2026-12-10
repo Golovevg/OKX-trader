@@ -40,3 +40,24 @@ class RouterTests(unittest.TestCase):
                     s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
                 self.assertEqual(len(self.calls),1)
                 self.assertEqual(self.calls[0].slippage,D(1)/D(99))
+
+    def test_overlapping_history_keeps_original_seed(self):
+        from dataclasses import replace
+        from strategies import signals
+        rows=[[i*1000,100+i%7,102+i%7,99+i%7,100+i%7,1,1,1,'1'] for i in range(90)]
+        for strategy in ('donchian','ema_trend','pullback','momentum'):
+            with self.subTest(strategy=strategy):
+                params=dict(fast=3,slow=8,entry=4,exit=2,lookback=4,atr_n=3)
+                scanner=Scanner(self.rt,[Rule('BTC',strategy,1000,parameters=params)])
+                with patch('strategy_router.signals',wraps=signals) as kernel:
+                    scanner.scan({('BTC',1000):rows[:60]},{'BTC':replace(self.q,timestamp=60000)},60000)
+                    scanner.scan({('BTC',1000):rows[30:]},{'BTC':replace(self.q,timestamp=90000)},90000)
+                    self.assertEqual(len(kernel.call_args.args[0]),90)
+                    self.assertEqual(signals(kernel.call_args.args[0],strategy,**params),signals(rows,strategy,**params))
+    def test_revised_closed_history_rejected(self):
+        s=Scanner(self.rt,[Rule('BTC','momentum',1000)])
+        s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+        changed=[list(x) for x in self.rows]
+        changed[0][5]=1
+        with self.assertRaisesRegex(ValueError,'closed candle revised'):
+            s.scan({('BTC',1000):changed},{'BTC':self.q},1000)
