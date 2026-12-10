@@ -36,7 +36,7 @@ def status():
         "data": {"state": "unknown"},
         "trading_enabled": False,
         "mode": "research",
-        "version": os.getenv("OKX_UI_VERSION", "0.1.14"),
+        "version": os.getenv("OKX_UI_VERSION", "0.1.15"),
     }
 
 @app.get("/api/strategies")
@@ -137,6 +137,17 @@ def csv_results():
 @app.get("/api/results/shortlist")
 def validation_shortlist():
     return shortlist()
+
+from trading_config import Draft,load as load_trading_config,save as save_trading_config
+
+@app.get("/api/trading/config")
+def trading_config():
+    return load_trading_config()
+
+@app.post("/api/trading/config")
+def store_trading_config(draft:Draft):
+    try:return save_trading_config(draft)
+    except ValueError as exc:raise HTTPException(409,str(exc)) from exc
 
 DIST = ROOT / "dist"
 if DIST.is_dir():

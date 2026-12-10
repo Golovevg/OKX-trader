@@ -7,6 +7,7 @@ import { CombinationBuilder } from "./CombinationBuilder";
 import { ExperimentLab } from "./ExperimentLab";
 import { PortfolioLab } from "./PortfolioLab";
 import { TradingTerminal } from "./TradingTerminal";
+import { TradingSettings } from "./TradingSettings";
 import { SystemMonitor } from "./SystemMonitor";
 
 type Status = { ui: {state: string}; engine: {state: string}; exchange: {state: string}; data: {state: string}; trading_enabled: boolean; mode: string; version: string };
@@ -52,12 +53,13 @@ function App() {
         page === "strategies" ? <StrategyLibrary/> :
         page === "builder" ? <CombinationBuilder/> :
         page === "portfolio" ? <PortfolioLab/> :
+        page === "settings" ? <TradingSettings/> :
         page === "trading" ? <TradingTerminal/> :
         page === "system" ? <SystemMonitor version={connected?status?.version:undefined}/> :
         page === "data" ? <SystemMonitor dataOnly/> :
         <section className="panel"><h2>Модуль в разработке</h2><p>Функциональный API этого раздела ещё не подключён.</p></section>}
     </main>
-    <footer>Режим исследования · Торговые команды отсутствуют · UI.07</footer>
+    <footer>Режим исследования · Торговые команды отсутствуют · UI.08</footer>
   </div>;
 }
 createRoot(document.getElementById("root")!).render(<App/>);

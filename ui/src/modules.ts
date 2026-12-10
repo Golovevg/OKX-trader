@@ -5,6 +5,7 @@ export const modules = [
   { id: "portfolio", title: "Портфели", description: "Распределение капитала и совокупный риск." },
   { id: "data", title: "Данные", description: "Исторические котировки и контроль качества." },
   { id: "trading", title: "Торговля", description: "Позиции, сделки и журнал решений." },
+  { id: "settings", title: "Настройки торговли", description: "Черновик распределения капитала и рыночных лимитов." },
   { id: "system", title: "Система", description: "Состояние компонентов и версии." },
 ] as const;
 export type ModuleId = typeof modules[number]["id"];
