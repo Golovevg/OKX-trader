@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import {PortfolioOptimization} from "./PortfolioOptimization";
 type Choice={id:string;name:string;kind:"strategy"|"combination"};
 type Allocation={kind:Choice["kind"];reference:string;weight:number};
 type Saved={id:string;name:string;capital:string;reserve:string;available:string;details:{snapshot:{name:string};capital:string}[]};
@@ -57,6 +58,6 @@ export function PortfolioLab(){
   <p role="status">{message}</p>
   <h2>Сохранённые портфели</h2>
   {records.map(p=><article key={p.id}><strong>{p.name}</strong><p>{p.capital} USDT · резерв {p.reserve} · {p.id.slice(0,12)} · Черновик</p><p>{p.details.map(d=>d.snapshot.name+": "+Number(d.capital).toFixed(2)).join(" · ")}</p></article>)}
-  <h2>Анализ результатов</h2><p>Корреляции, доходность, просадка и оптимальные веса недоступны до получения результатов экспериментов.</p>
+  <PortfolioOptimization capital={capital} reserve={reserve}/>
  </section>;
 }

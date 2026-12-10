@@ -12,6 +12,9 @@ from terminal import snapshot
 from monitor import monitor
 from research_jobs import enqueue, jobs, cancel, retry, events
 from result_analysis import comparison
+from portfolio_analysis import analyze
+from pydantic import BaseModel, Field
+from typing import Literal
 
 ROOT = Path(__file__).resolve().parent
 app = FastAPI(title="OKX-trader UI", docs_url=None, redoc_url=None, openapi_url=None)
@@ -30,7 +33,7 @@ def status():
         "data": {"state": "unknown"},
         "trading_enabled": False,
         "mode": "research",
-        "version": os.getenv("OKX_UI_VERSION", "0.1.11"),
+        "version": os.getenv("OKX_UI_VERSION", "0.1.12"),
     }
 
 @app.get("/api/strategies")
@@ -103,6 +106,17 @@ def job_events(ident:str):
 @app.get("/api/results/comparison")
 def compare_results():
     return comparison()
+
+class OptimizationRequest(BaseModel):
+    job_ids:list[str]=Field(min_length=2,max_length=16)
+    method:Literal["equal","risk_parity","minimum_variance","maximum_sharpe"]
+    cap:float=Field(gt=0,le=1,allow_inf_nan=False)
+    reserve:float=Field(ge=0,le=.5,allow_inf_nan=False)
+
+@app.post("/api/portfolios/optimize")
+def optimize_portfolio(p:OptimizationRequest):
+    try:return analyze(p.job_ids,p.method,p.cap,p.reserve)
+    except (ValueError,KeyError,OSError,ArithmeticError) as exc:raise HTTPException(422,"Invalid or incompatible validation results: "+str(exc)) from exc
 
 DIST = ROOT / "dist"
 if DIST.is_dir():
