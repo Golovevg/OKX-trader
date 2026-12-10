@@ -171,3 +171,13 @@ class MultiTests(unittest.TestCase):
         with self.assertRaises(ValueError): r.sim.submit(Order('history','BTC',1,D(1),2))
         self.assertEqual(r.sim.fills[-1],f)
         self.assertEqual(r.sim.fills[-100:],[f])
+
+    def test_segmented_startup_streams_without_full_history_export(self):
+        from unittest.mock import patch
+        from runtime_history import History
+        self.enter()
+        with patch.object(History,'load',side_effect=AssertionError('full history export')),patch.object(MultiRuntime,'read',side_effect=AssertionError('full checkpoint export')):
+            recovered=MultiRuntime(self.p,self.store,D(10000))
+        self.assertEqual(recovered.sim.fills,self.r.sim.fills)
+        self.assertEqual(recovered.account(),self.r.account())
+        self.assertTrue(recovered.risk.halted)

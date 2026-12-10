@@ -18,7 +18,17 @@ class MultiRuntime(ContinuousRuntime):
         if self.path.exists() or backup.exists():
             for p in (self.path,backup):
                 try:
-                    s=self.read(p); sim=decode(s['sim'].encode()); ledger=Ledger.replay(capital,sim)
+                    s=self.read_envelope(p)
+                    risk=RiskEngine(limits); cache=None
+                    if s['version']==2:
+                        settings=s['sim_settings']
+                        if set(settings)!={'fee','latency','last'}: raise ValueError('invalid simulator settings')
+                        sim=ExecutionSimulator(D(settings['fee']),settings['latency']); ledger=Ledger(capital)
+                        if disk_cache: cache=bind_runtime(sim,ledger,risk)
+                        self.history.restore(s['history_head'],settings,sim,ledger)
+                    else:
+                        sim=decode(s['sim'].encode()); ledger=Ledger.replay(capital,sim)
+                        if disk_cache: cache=bind_runtime(sim,ledger,risk)
                     if D(s['capital'])!=capital: raise ValueError('capital mismatch')
                     marks={k:D(v) for k,v in s['marks'].items()}; meta=s['meta']; peak=D(s['peak'])
                     if not peak.is_finite() or peak<capital: raise ValueError('invalid peak')
@@ -29,14 +39,14 @@ class MultiRuntime(ContinuousRuntime):
                     if not isinstance(events,dict) or any(not D(v['amount']).is_finite() for v in events.values()): raise ValueError('cash events')
                     self.cash_events=events
                     if s['version']==2 and s['history_preview']!=preview(sim): raise ValueError('history preview mismatch')
-                    self.sim=sim; self.ledger=ledger; self.meta=meta; self.marks=marks; self.peak=peak; self.recovered=True; self.risk.halted=True
+                    self.sim=sim; self.ledger=ledger; self.risk=risk; self.meta=meta; self.marks=marks; self.peak=peak; self.recovered=True; self.risk.halted=True
+                    self._cache=cache; self._history_head=None; self._saved_fills=0; self._saved_orders=0
                     if s['version']==2:
                         self._history_head=s['history_head']; self._saved_fills=len(sim.fills); self._saved_orders=len(sim.orders)
-                        # Recovery cancels any previously active order; record those changes.
-                        sim.changed_orders={o['id'] for o in json.loads(s['sim'])['state']['orders'] if o['status'] in ('open','partial')}
+                        # History.restore already tracks only cancellations caused by recovery.
                     # Only a verified primary checkpoint explicitly sealed at a flat,
                     # paused, non-halted shutdown can resume without manual recovery.
-                    if p==self.path and s.get('clean_shutdown') is True and not meta and not marks and not any(v.quantity for v in ledger.positions.values()) and all(o.status in ('filled','cancelled') for o in sim.orders.values()) and self.store.status().get('paused') is True and s.get('risk_limits')==self.limit_identity() and self.healthy_account():
+                    if p==self.path and s.get('clean_shutdown') is True and not meta and not marks and not any(v.quantity for v in ledger.positions.values()) and (s['version']==1 or not sim.changed_orders) and self.store.status().get('paused') is True and s.get('risk_limits')==self.limit_identity() and self.healthy_account():
                         self.sim.halted=False; self.risk.halted=False; self.recovered=False
                     break
                 except (OSError,ValueError,KeyError,TypeError,ArithmeticError,sqlite3.Error): continue
@@ -60,9 +70,13 @@ class MultiRuntime(ContinuousRuntime):
         a=self.account()
         return all(a[k].is_finite() for k in ('equity','free_margin')) and self.peak.is_finite() and self.peak>=a['equity']>self.peak*(1-self.risk.limits.drawdown) and a['free_margin']>=0
     @staticmethod
-    def read(path):
+    def read_envelope(path):
         e=json.loads(path.read_bytes()); s=e['state']
         if s['version'] not in (1,2) or hashlib.sha256(canonical(s)).hexdigest()!=e['sha256']: raise ValueError('checksum')
+        return s
+    @staticmethod
+    def read(path):
+        s=MultiRuntime.read_envelope(path)
         if s['version']==2:
             settings=s['sim_settings']
             if set(settings)!={'fee','latency','last'}: raise ValueError('invalid simulator settings')
@@ -75,7 +89,16 @@ class MultiRuntime(ContinuousRuntime):
             if len(self.sim.fills)<self._saved_fills or len(self.sim.orders)<self._saved_orders: raise ValueError('simulator history truncated')
             dirty=self.sim.changed_orders
             if len(self.sim.orders)-self._saved_orders>len(dirty): raise ValueError('untracked orders')
-            head=self.history.append(self._history_head,[record_row(self.sim.orders[k]) for k in sorted(dirty)],[record_row(f) for f in self.sim.fills[self._saved_fills:]])
+            head=self._history_head
+            from itertools import islice
+            ids=iter(sorted(dirty)); fills=iter(range(self._saved_fills,len(self.sim.fills)))
+            while True:
+                order_ids=list(islice(ids,1000)); fill_ids=list(islice(fills,1000))
+                if not order_ids and not fill_ids:
+                    if head==self._history_head: self.history.append(head,[],[])
+                    break
+                new_fills=self.sim.fills[fill_ids[0]:fill_ids[-1]+1] if fill_ids else []
+                head=self.history.append(head,[record_row(self.sim.orders[k]) for k in order_ids],[record_row(f) for f in new_fills])
             s=dict(version=2,clean_shutdown=clean_shutdown,risk_limits=self.limit_identity(),cash_events=self.cash_events,capital=str(self.ledger.capital),history_head=head,history_preview=preview(self.sim),sim_settings=dict(fee=str(self.sim.fee),latency=self.sim.latency,last=self.sim.last),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
             if self.path.exists():
                 old=self.path.read_bytes()

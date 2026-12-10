@@ -7,9 +7,10 @@ No history is pruned, including history referenced by the previous snapshot.
 import hashlib
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import closing,contextmanager
+from decimal import Decimal as D
 from pathlib import Path
-from recovery import canonical, checksummed, record_row
+from recovery import canonical, checksummed, record_row, decode_order, decode_fill, restore_last
 
 def history_path(path):
     path=Path(path)
@@ -46,21 +47,53 @@ class History:
             c.execute('INSERT OR IGNORE INTO segments VALUES (?,?)',(digest,data))
             if self.segment(c,digest)!=data: raise ValueError('history segment conflict')
         return digest
+    @contextmanager
+    def segments(self,head):
+        """Keep ancestry and its cycle-detection index on disk, not in Python."""
+        if head is None:
+            yield lambda:iter(())
+            return
+        with closing(sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as c:
+            c.execute('PRAGMA temp_store=FILE')
+            c.execute('PRAGMA cache_size=-2048')
+            c.execute('PRAGMA temp.cache_size=-2048')
+            c.execute('BEGIN')
+            c.execute('CREATE TEMP TABLE ancestry (seq INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL)')
+            while head is not None:
+                if not isinstance(head,str) or len(head)!=64: raise ValueError('invalid history chain')
+                try: c.execute('INSERT INTO ancestry(digest) VALUES (?)',(head,))
+                except sqlite3.IntegrityError as exc: raise ValueError('invalid history chain') from exc
+                data=json.loads(self.segment(c,head))
+                if set(data)!={'parent','orders','fills'} or not isinstance(data['orders'],list) or not isinstance(data['fills'],list): raise ValueError('invalid history payload')
+                head=data['parent']
+            def rows():
+                with closing(c.execute('SELECT digest FROM ancestry ORDER BY seq DESC')) as cursor:
+                    for (digest,) in cursor:
+                        yield json.loads(self.segment(c,digest))
+            yield rows
+    def restore(self,head,settings,sim,ledger):
+        """Rebuild the working index in two streaming passes; verify every fill."""
+        restore_last(sim,settings['last'])
+        with self.segments(head) as rows:
+            for data in rows():
+                for raw in data['orders']:
+                    o=decode_order(raw)
+                    sim.orders[o.id]=o
+                    if o.status in ('open','partial'): sim.active.add(o.id)
+                    else: sim.active.discard(o.id)
+            for data in rows():
+                for raw in data['fills']:
+                    f,o=decode_fill(raw,sim)
+                    ledger.apply(o,f)
+                    sim.fills.append(f)
+        if any(ledger.filled_by_order.get(k,D(0))!=o.filled for k,o in sim.orders.items()):
+            raise ValueError('fill totals mismatch')
+        sim.halt()
     def load(self,head,settings):
+        """Explicit full export for compatibility; not used during normal startup."""
         orders={}; fills=[]
-        if head is not None:
-            chain=[]; seen=set()
-            with closing(sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as c:
-                c.execute('BEGIN')
-                while head is not None:
-                    if not isinstance(head,str) or len(head)!=64 or head in seen:
-                        raise ValueError('invalid history chain')
-                    seen.add(head)
-                    data=json.loads(self.segment(c,head))
-                    if set(data)!={'parent','orders','fills'} or not isinstance(data['orders'],list) or not isinstance(data['fills'],list): raise ValueError('invalid history payload')
-                    chain.append(data); head=data['parent']
-            for data in reversed(chain):
-                for o in data['orders']:
-                    orders[o['id']]=o
+        with self.segments(head) as rows:
+            for data in rows():
+                for o in data['orders']: orders[o['id']]=o
                 fills.extend(data['fills'])
         return checksummed(dict(version=1,**settings,orders=list(orders.values()),fills=fills))[0].decode()

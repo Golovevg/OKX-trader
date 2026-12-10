@@ -25,6 +25,10 @@ class Fill:
     fee: D
     timestamp_ms: int
 
+def validate_new_order(order):
+    if not order.id or not order.instrument or type(order.side) is not int or order.side not in (-1,1) or not positive(order.quantity) or (order.limit is not None and not positive(order.limit)) or type(order.submitted_ms) is not int or order.submitted_ms<0 or order.status!='open' or order.filled!=0:
+        raise ValueError('invalid order')
+
 class ExecutionSimulator:
     def __init__(self, fee=D('.0005'), latency_ms=0):
         if not isinstance(fee,D) or not fee.is_finite() or not 0<=fee<1 or type(latency_ms) is not int or latency_ms<0:
@@ -33,8 +37,8 @@ class ExecutionSimulator:
 
     def submit(self, order):
         if self.halted: raise RuntimeError('halted')
-        if not order.id or order.id in self.orders or not order.instrument or type(order.side) is not int or order.side not in (-1,1) or not positive(order.quantity) or (order.limit is not None and not positive(order.limit)) or type(order.submitted_ms) is not int or order.submitted_ms<0 or order.status!='open' or order.filled!=0:
-            raise ValueError('invalid order')
+        validate_new_order(order)
+        if order.id in self.orders: raise ValueError('invalid order')
         if order.submitted_ms < self.last.get(order.instrument,-1): raise ValueError('stale submission')
         self.orders[order.id]=order
         self.changed_orders.add(order.id)
