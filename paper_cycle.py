@@ -3,6 +3,7 @@ from decimal import Decimal as D
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from time import time, sleep
+from threading import RLock
 from okx_data import public_get, BARS, validate
 from strategy_router import Scanner
 from recovery import atomic_write, canonical
@@ -14,6 +15,7 @@ class PaperCycle:
         self.runtime=runtime; self.scanner=Scanner(runtime,rules,checkpoint=Path(report).with_name(Path(report).name+'.strategy-state.json')); self.specs=specs
         self.report=report; self.get=get; self.clock=clock
         self.rules=tuple(self.scanner.rules)
+        self.lock=RLock()
         if any(r.interval_ms not in BARS.values() or r.instrument not in specs for r in self.rules):
             raise ValueError('missing specification or unsupported interval')
     def history(self, instrument, interval, required):
@@ -47,9 +49,10 @@ class PaperCycle:
         histories={}; quotes={}; sizes={}; error=None
         errors=[]
         def fail(exc):
-            errors.append(type(exc).__name__+': '+str(exc))
-            self.runtime.risk.halted=True
-            for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
+            with self.lock:
+                errors.append(type(exc).__name__+': '+str(exc))
+                self.runtime.risk.halted=True
+                for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
         # Fetch independently; process valid quotes without waiting for a slow peer.
         def fetch(i):
             rows=self.get('/api/v5/market/books',dict(instId=i,sz='20'))
@@ -81,7 +84,8 @@ class PaperCycle:
                     if q.timestamp<self.runtime.sim.last.get(i,-1): raise ValueError('regressed book timestamp')
                     quotes[i]=q
                     # Repeated ticker timestamps must not permit fresh entries indefinitely.
-                    if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,D(0),book=book)
+                    with self.lock:
+                        if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,D(0),book=book)
                 except Exception as exc: fail(exc)
         if not self.runtime.risk.halted and not self.runtime.sim.halted:
             try:
@@ -111,12 +115,17 @@ class PaperCycle:
                 # A bar boundary may have elapsed during collection; retry next cycle.
                 if any(int(rows[-1][0])+interval!=(now//interval)*interval for (_,interval),rows in histories.items()):
                     return self.write_report(None)
-                if not self.runtime.risk.halted and not self.runtime.sim.halted:
-                    self.scanner.scan(histories,quotes,now)
+                with self.lock:
+                    if not self.runtime.risk.halted and not self.runtime.sim.halted and self.runtime.store.status()['paused'] is False:
+                        self.scanner.scan(histories,quotes,now)
             except Exception as exc: fail(exc)
-        if errors: self.runtime.persist()
-        return self.write_report('; '.join(errors) or None)
+        with self.lock:
+            if errors: self.runtime.persist()
+            return self.write_report('; '.join(errors) or None)
     def write_report(self,error):
+        with self.lock:
+            return self._write_report(error)
+    def _write_report(self,error):
         paused=self.runtime.store.status()['paused']
         if type(paused) is not bool: raise ValueError('invalid pause state')
         report=dict(mode='offline_paper',timestamp=self.clock(),error=error,paused=paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,account={k:str(v) for k,v in self.runtime.account().items()},audit=self.scanner.audit,positions={k:str(v.quantity) for k,v in self.runtime.ledger.positions.items()})
