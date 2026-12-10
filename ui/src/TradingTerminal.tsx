@@ -5,7 +5,7 @@ export function TradingTerminal(){
  const [s,setS]=useState<Snapshot|null>(null);
  const [failed,setFailed]=useState(false);
  const [mode,setMode]=useState<'paper'|'demo'|'live'>('paper');
- const [control,setControl]=useState<{paused:boolean|null;halted:boolean|null;available:boolean}|null>(null);
+ const [control,setControl]=useState<{paused:boolean|null;halted:boolean|null;available:boolean;flat?:boolean;worker_alive?:boolean;shutdown_requested?:boolean}|null>(null);
  const generation=useRef(0);
  const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState('');
@@ -13,7 +13,7 @@ export function TradingTerminal(){
   if(!window.confirm('Paper: '+action+'? Реальные сделки не выполняются.'))return;
   if(mode!=='paper')return;
   generation.current++;setBusy(true);setControl(null);
-  try{const r=await fetch('/api/engine/'+mode+'/control/'+action,{method:'POST',headers:{'X-Paper-Control':'1'},signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();setControl({...await r.json(),available:true});setMessage('Команда подтверждена движком');}catch{setMessage('Результат не подтверждён. Проверьте состояние перед повтором.');}finally{setBusy(false);}
+  try{const r=await fetch('/api/engine/'+mode+'/control/'+action,{method:'POST',headers:{'X-Paper-Control':'1'},signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();setControl({...await r.json(),available:true});setMessage(action==='shutdown'?'Запрос завершения принят; остановка процесса ещё не подтверждена.':'Команда подтверждена движком');}catch{setMessage('Результат не подтверждён. Проверьте состояние перед повтором.');}finally{setBusy(false);}
  }
  useEffect(()=>{
   let stopped=false;let timer:ReturnType<typeof setTimeout>;let c:AbortController;
@@ -38,8 +38,9 @@ export function TradingTerminal(){
   <label>Режим<select value={mode} disabled={busy} onChange={e=>{generation.current++;setControl(null);setS(null);setMessage('');setMode(e.target.value as typeof mode);}}><option value="paper">Paper</option><option value="demo">Demo</option><option value="live">Live</option></select></label>
   {mode!=='paper'&&<p role="status">Адаптер исполнения не подключён. Команды заблокированы; данные Paper не отображаются.</p>}
   <p>{control?.available?'Связь с управляющим API подтверждена':'Управляющий API недоступен'}</p>
-  <p>{control?.available?`Пауза: ${control.paused?'да':'нет'} · Остановка: ${control.halted?'да':'нет'}`:''}</p>
-  <button disabled={busy||mode!=='paper'||!control?.available||control.halted||!control.paused} onClick={()=>void command('start')}>Разрешить входы</button> <button disabled={busy||mode!=='paper'||!control?.available} onClick={()=>void command('pause')}>Пауза</button> <button disabled={busy||mode!=='paper'||!control?.available} onClick={()=>void command('emergency')}>Аварийная остановка</button>
+  <p>{control?.available?`Рабочий поток: ${control.worker_alive?'активен':'не подтверждён'} · Пауза: ${control.paused?'да':'нет'} · Остановка: ${control.halted?'да':'нет'}`:''}</p>
+  <button disabled={busy||mode!=='paper'||!control?.available||control.halted||!control.paused||control.shutdown_requested||!control.worker_alive} onClick={()=>void command('start')}>Разрешить входы</button> <button disabled={busy||mode!=='paper'||!control?.available} onClick={()=>void command('pause')}>Пауза</button> <button disabled={busy||mode!=='paper'||!control?.available} onClick={()=>void command('emergency')}>Аварийная остановка</button>
+  <button disabled={busy||mode!=='paper'||!control?.available||!control.paused||!control.flat||control.shutdown_requested} onClick={()=>void command('shutdown')}>Завершить процесс</button>
   <p role="status">{message}</p>
   <p role="status">{failed?"API недоступен":({fresh:"Свежий отчёт (не подтверждает работу процесса)",stale:"Устаревший отчёт",invalid:"Некорректный отчёт",unknown:"Нет подтверждённых данных"} as Record<string,string>)[state]??"Неизвестно"}</p>
   <p>Последний отчёт: {s?.timestamp?new Date(s.timestamp).toLocaleString("ru-RU"):"—"} · {s?.age_seconds==null?"—":Math.round(s.age_seconds)+" с назад"}</p>
