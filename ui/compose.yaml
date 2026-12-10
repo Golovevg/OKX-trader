@@ -5,7 +5,7 @@ services:
     build:
       context: ..
       dockerfile: ui/Dockerfile
-    image: okx-trader-ui:0.1.10
+    image: okx-trader-ui:0.1.11
     platform: "${OKX_UI_PLATFORM:-linux/amd64}"
     init: true
     read_only: true
@@ -47,7 +47,7 @@ services:
 
   worker:
     profiles: ["worker"]
-    image: okx-trader-ui:0.1.10
+    image: okx-trader-ui:0.1.11
     platform: "${OKX_UI_PLATFORM:-linux/amd64}"
     command: ["python","research_jobs.py"]
     network_mode: none

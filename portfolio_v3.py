@@ -47,7 +47,7 @@ def consensus(signals):
     return active[0].target, max(dec(s.stop_distance) for s in active)
 
 
-def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_peak=None):
+def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_peak=None, funding_adverse_multiplier=D(1)):
     """Deterministic, sorted-instrument order; exits precede new entries.
     Drawdown stress uses simultaneous adverse extremes of surviving positions.
     Swap funding at bar open uses candle open as an explicit mark-price proxy. Margin carry remains approximate. No liquidation or maintenance model.
@@ -134,6 +134,7 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
         for k,p in positions.items():
             if series[k].spec.market == 'swap':
                 cost=p['q']*op[k]*p['side']*carries[k][i]
+                if cost>0:cost*=funding_adverse_multiplier
                 cash-=cost; carry_total+=cost; p['carry']+=cost
         # Observe gaps before exits, including equity loss before stop execution.
         mark(op)

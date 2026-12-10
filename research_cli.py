@@ -32,11 +32,12 @@ def encode(x):
 def research(manifest, output, progress=None):
     manifest=Path(manifest).resolve(); output=Path(output).resolve()
     m=load_json(manifest); root=manifest.parent; hashes={str(manifest):digest(manifest)}
+    evaluation=m.get('evaluation')
     if m['mode']!='scenario':
         raise ValueError('only scenario research supported; no exchange-verified historical specs or mark price')
     start,end,holdout=(timestamp(m[k]) for k in ('start','end','holdout_start'))
     step=BARS['5m']
-    if not start<end<=holdout or any(t%step for t in (start,end,holdout)):
+    if not start<end or (evaluation is None and end>holdout) or any(t%step for t in (start,end,holdout)):
         raise ValueError('pre-holdout range must be aligned; holdout data must not be loaded')
     def source(name):
         path=(root/name).resolve(); hashes[str(path)]=digest(path); return path
@@ -79,10 +80,30 @@ def research(manifest, output, progress=None):
             candidates.append(rule)
         else:candidates.append(c)
     settings=m['settings']; limits=Limits(**{k:int(v) if k=='max_age_ms' else D(str(v)) for k,v in m.get('limits',{}).items()})
-    result=run(histories,candidates,train=settings['train'],test=settings['test'],warmup=settings['warmup'],holdout_start=holdout,min_trades=settings.get('min_trades',3),initial=D(str(settings.get('initial','100'))),limits=limits,min_sharpe=1.0,progress=progress)
+    if evaluation is None:
+        result=run(histories,candidates,train=settings['train'],test=settings['test'],warmup=settings['warmup'],holdout_start=holdout,min_trades=settings.get('min_trades',3),initial=D(str(settings.get('initial','100'))),limits=limits,min_sharpe=1.0,progress=progress)
+    else:
+        from evaluation_protocol import evaluate,canonical_hash
+        frozen=evaluation["lock"]["frozen"]
+        if canonical_hash(frozen)!=evaluation["lock"]["sha256"]:raise ValueError("Frozen configuration hash mismatch")
+        if m["candidates"]!=[frozen["candidate"]] or m["limits"]!=frozen["limits"] or settings["initial"]!=frozen["initial"] or settings["warmup"]!=frozen["warmup"] or m["holdout_start"]!=frozen["holdout_start"]:raise ValueError("Frozen parameters changed")
+        if {n:{"spec":v["spec"],"borrow_per_bar":v.get("borrow_per_bar")} for n,v in m["instruments"].items()}!=frozen["instruments"]:raise ValueError("Frozen instruments changed")
+        actual={p.name:digest(p) for p in Path(__file__).parent.glob("*.py") if p.name in frozen["code_sha256"]}
+        for name in ("strategies.py","multiframe.py","combination_math.py","portfolio_v3.py","risk_engine.py"):
+            if actual.get(name)!=frozen["code_sha256"].get(name) or name not in actual:raise ValueError("Frozen kernel changed")
+        if evaluation["kind"]=="holdout":
+            begin=holdout
+            if evaluation["scenario"]!="baseline" or end<=holdout:raise ValueError("Invalid holdout")
+        elif evaluation["kind"]=="stress":
+            begin=frozen["validation_start_ms"]
+            if end!=frozen["validation_end_ms"] or end>holdout:raise ValueError("Invalid stress period")
+        else:raise ValueError("Unknown evaluation kind")
+        if start!=begin-settings["warmup"]*step:raise ValueError("Wrong warmup range")
+        result=evaluate(histories,candidates[0],start=begin,end=end,warmup=settings["warmup"],initial=D(str(settings["initial"])),limits=limits,scenario=evaluation["scenario"])
+
     code={p.name:digest(p) for p in sorted(Path(__file__).parent.glob('*.py')) if not p.name.startswith('test_')}
     if output in map(Path,hashes): raise ValueError('output would overwrite input')
-    payload={'mode':'scenario_only','warnings':['Historical contract specifications unverified','Funding uses candle open instead of mark price','Calendar provenance supplied by operator, not independently verified','No liquidation model; margin borrow is scenario input'], 'inputs_sha256':hashes,'code_sha256':code,'manifest':m,'result':result}
+    payload={'mode':'scenario_only' if evaluation is None else evaluation['kind']+'_scenario','warnings':['Historical contract specifications unverified','Funding uses candle open instead of mark price','Calendar provenance supplied by operator, not independently verified','No liquidation model; margin borrow is scenario input'], 'inputs_sha256':hashes,'code_sha256':code,'manifest':m,'result':result}
     atomic_json(output,json.loads(json.dumps(payload,default=encode,allow_nan=False)))
     return payload
 
