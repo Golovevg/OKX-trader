@@ -127,5 +127,6 @@ class RouterTests(unittest.TestCase):
                     s.scan({('BTC',1000):rows},{'BTC':self.q},1000)
             restored=Scanner(self.rt,rules,checkpoint=path)
             self.assertIn(('BTC','momentum',1000,0),restored.seen)
+            self.assertEqual(restored.audit,[('BTC:momentum:1000:0','submission_unconfirmed')])
             restored.scan({('BTC',1000):rows},{'BTC':self.q},1000)
             self.assertEqual(self.calls,[])

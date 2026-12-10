@@ -33,15 +33,16 @@ class AdminTests(unittest.TestCase):
   self.assertEqual(fills[1]['fill']['timestamp_ms'],102)
  def test_rolling_audit_sequence(self):
   scanner=self.c.cycle.scanner
-  scanner.audit=[('first','accepted')]; scanner.audit_sequence=1
+  scanner.finish_decision(scanner.begin_decision('first'),'first','accepted')
   self.c.collect(); self.c.flush()
-  scanner.audit=[('second','rejected')]; scanner.audit_sequence=2
+  scanner.finish_decision(scanner.begin_decision('second'),'second','rejected')
+  scanner.audit=[]  # display window is not the archive authority
   self.c.collect(); self.c.flush()
   decisions=[p for k,p in self.a.events if k=='decision']
   self.assertEqual([p['index'] for p in decisions],[0,1])
   self.assertEqual(decisions[0]['session'],decisions[1]['session'])
-  scanner.audit=[('lost','accepted')]; scanner.audit_sequence=5
-  with self.assertRaises(ValueError): self.c.collect()
+  self.assertEqual(scanner.journal.acknowledged(),2)
+  self.assertEqual(scanner.journal.after(2),[])
 
  def test_emergency_not_blocked_by_archive(self):
   from threading import Event,Thread
@@ -64,7 +65,7 @@ class AdminTests(unittest.TestCase):
    self.assertFalse(worker.is_alive())
  def test_post_cycle_archive_failure_halts(self):
   from unittest.mock import patch
-  with patch('paper_dashboard.Dashboard.step'),patch.object(self.c,'collect',side_effect=OSError('journal')):
+  with patch('paper_dashboard.Dashboard.step'),patch.object(self.c,'collect',side_effect=[None,OSError('journal')]):
    self.c.step()
   self.assertFalse(self.c.db_ok)
   self.assertTrue(self.c.gate.paused)
@@ -74,7 +75,7 @@ class AdminTests(unittest.TestCase):
  def test_failed_journal_write_does_not_advance_cursor_or_memory(self):
   from unittest.mock import patch
   scanner=self.c.cycle.scanner
-  scanner.audit=[('first','accepted')]; scanner.audit_sequence=1
+  scanner.finish_decision(scanner.begin_decision('first'),'first','accepted')
   with patch('paper_admin.atomic_write',side_effect=OSError('disk')):
    with self.assertRaises(OSError): self.c.collect()
   self.assertEqual(self.c.pending,[])
@@ -85,7 +86,7 @@ class AdminTests(unittest.TestCase):
  def test_failed_archive_retains_durable_pending_for_retry(self):
   from unittest.mock import patch
   scanner=self.c.cycle.scanner
-  scanner.audit=[('first','accepted')]; scanner.audit_sequence=1
+  scanner.finish_decision(scanner.begin_decision('first'),'first','accepted')
   self.c.collect()
   saved=self.c.journal.read_bytes()
   with patch.object(self.a,'record',side_effect=OSError('database')):
@@ -95,3 +96,14 @@ class AdminTests(unittest.TestCase):
   self.c.flush()
   self.assertEqual(json.loads(self.c.journal.read_text()),[])
   self.assertEqual(len([p for k,p in self.a.events if k=='decision']),1)
+
+ def test_unarchived_decisions_survive_rolling_display_window(self):
+  scanner=self.c.cycle.scanner
+  with scanner.journal.transaction() as conn:
+   conn.executemany("INSERT INTO decisions(order_id,reason) VALUES (?,?)",[(str(i),'reserved') for i in range(1005)])
+  scanner.audit=[('1004','reserved')]
+  self.c.collect(); self.c.flush()
+  decisions=[p for k,p in self.a.events if k=='decision']
+  self.assertEqual(len(decisions),1005)
+  self.assertEqual([p['index'] for p in decisions],list(range(1005)))
+  self.assertEqual(scanner.journal.acknowledged(),1005)

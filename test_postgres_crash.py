@@ -78,8 +78,8 @@ with psycopg.connect(os.environ['OKX_TEST_POSTGRES_DSN']) as conn:
             path.write_text(json.dumps(cfg))
             state=root/'state'
             admin=Admin(path,state,self.archive)
-            admin.cycle.scanner.audit=[('signal','accepted')]
-            admin.cycle.scanner.audit_sequence=1
+            scanner=admin.cycle.scanner
+            scanner.finish_decision(scanner.begin_decision('signal'),'signal','accepted')
             admin.collect()
             self.kill_at_barrier("""
 import os,time,sys,psycopg
@@ -99,3 +99,59 @@ with psycopg.connect(os.environ['OKX_TEST_POSTGRES_DSN']) as conn:
             restored.flush()
             self.assertEqual(self.count(),1)
             self.assertEqual(json.loads(restored.journal.read_text()),[])
+
+    def test_scanner_crash_before_archive_preserves_decision_and_attempt(self):
+        from paper_admin import Admin
+        for stage,reason in [('submit','submission_unconfirmed'),('result','reserved')]:
+            with self.subTest(stage=stage),tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp)
+                cfg=json.loads(Path('paper_config.example.json').read_text())
+                cfg['capital']='10000'
+                cfg['specifications_verified']=True
+                inst=cfg['instruments']['BTC-USDT-SWAP']
+                inst['rules']=[dict(strategy='momentum',bar='5m',enabled=True)]
+                cfg['instruments']={'BTC-USDT-SWAP':inst}
+                path=root/'config.json'
+                path.write_text(json.dumps(cfg))
+                state=root/'state'
+                before=self.count()
+                self.kill_at_barrier("""
+import os,time,sys,psycopg
+from decimal import Decimal as D
+from paper_admin import Admin
+from paper_settings import Archive
+from strategy_router import Quote
+with psycopg.connect(os.environ['OKX_TEST_POSTGRES_DSN']) as conn:
+    c=Admin(sys.argv[1],sys.argv[2],Archive(conn))
+    c.db_ok=True
+    c.action('start')
+    now=61*300000
+    rows=[[i*300000,100+i,101+i,99+i,100+i,1,1,1,'1'] for i in range(61)]
+    q=Quote(now,D('159.9'),D(160),'crypto',D(1),D(1),D(1),D(1))
+    original=c.runtime.submit
+    def submit(*args):
+        d=original(*args)
+        assert d.accepted,d
+        if sys.argv[3]=='submit':
+            print('READY',flush=True)
+            time.sleep(60)
+        return d
+    c.runtime.submit=submit
+    c.cycle.scanner.scan({('BTC-USDT-SWAP',300000):rows},{'BTC-USDT-SWAP':q},now)
+    assert c.cycle.scanner.audit[-1][1]=='reserved'
+    print('READY',flush=True)
+    time.sleep(60)
+""",str(path),str(state),stage)
+                restored=Admin(path,state,self.archive)
+                scanner=restored.cycle.scanner
+                self.assertTrue(restored.runtime.risk.halted)
+                self.assertEqual(scanner.audit[-1][1],reason)
+                self.assertEqual(len(restored.runtime.sim.orders),1)
+                self.assertEqual(scanner.journal.acknowledged(),0)
+                restored.collect(); restored.flush()
+                self.assertEqual(self.count(),before+1)
+                self.assertEqual(scanner.journal.acknowledged(),1)
+                again=Admin(path,state,self.archive)
+                again.collect(); again.flush()
+                self.assertEqual(self.count(),before+1)
+                self.assertEqual(again.cycle.scanner.journal.session,scanner.journal.session)
