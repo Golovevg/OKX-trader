@@ -2,6 +2,8 @@
 import argparse, json, secrets, threading, time, html, os
 from decimal import Decimal as D
 from copy import deepcopy
+from dataclasses import replace
+from recovery import atomic_write, canonical
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from multi_runtime import MultiRuntime
@@ -37,11 +39,38 @@ class Console:
         if self.config.get('specifications_verified') is not True: raise ValueError('verify contract specifications before running')
         self.gate=Gate(); self.runtime=MultiRuntime(p/'state.json',self.gate,capital,self.config['max_positions']); self.runtime.risk.limits=limits
         self.cycle=PaperCycle(self.runtime,rules,specs,p/'report.json'); self.lock=threading.RLock(); self.report=None; self.error=None; self.token=secrets.token_urlsafe(32)
+        self.applied_revision=None
         self.bridge_token=os.getenv('OKX_PAPER_BRIDGE_TOKEN')
         if self.bridge_token is not None and len(self.bridge_token)<32: raise ValueError('bridge token too short')
     def control_state(self):
         with self.lock:
-            return dict(mode='offline_paper',paused=self.gate.paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,live_trading=False)
+            return dict(mode='offline_paper',paused=self.gate.paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,live_trading=False,applied_revision=self.applied_revision)
+    def apply_draft(self,draft):
+        # Only settings that this existing SWAP simulator can actually enforce.
+        with self.lock:
+            if not self.gate.paused or self.runtime.risk.halted or self.runtime.sim.halted or self.runtime.meta or self.runtime.risk.pending:
+                raise ValueError('paused, flat, reconciled engine required')
+            if draft.get('mode')!='paper' or type(draft.get('revision')) is not int or draft['revision']<1:
+                raise ValueError('saved paper revision required')
+            if self.applied_revision is not None and draft['revision']<=self.applied_revision:
+                raise ValueError('revision already applied or stale')
+            markets=draft['markets']
+            if set(markets)!={'SWAP','SPOT','MARGIN','FUTURES'} or any(type(m['enabled']) is not bool for m in markets.values()):
+                raise ValueError('invalid allocation')
+            if not markets['SWAP']['enabled'] or D(markets['SWAP']['weight_pct'])!=100 or D(draft['reserve_pct'])!=0 or any(m['enabled'] or D(m['weight_pct'])!=0 for k,m in markets.items() if k!='SWAP'):
+                raise ValueError('only 100 percent SWAP without reserve supported')
+            if D(draft['capital'])!=self.runtime.ledger.capital: raise ValueError('capital change requires new reconciled session')
+            leverage=D(markets['SWAP']['leverage'])
+            limits=replace(self.runtime.risk.limits,risk=D(draft['risk_pct'])/100,drawdown=D(draft['drawdown_pct'])/100,leverage=leverage)
+            RiskEngine(limits)
+            if self.runtime.account()['equity']<=self.runtime.peak*(1-limits.drawdown): raise ValueError('drawdown limit already breached')
+            specs={k:replace(v,leverage=leverage) for k,v in self.cycle.specs.items()}
+            self.runtime.risk.limits=limits; self.cycle.specs=specs
+            self.config['limits'].update(risk=str(limits.risk),drawdown=str(limits.drawdown),leverage=str(leverage))
+            for v in self.config['instruments'].values(): v['leverage']=str(leverage)
+            self.applied_revision=draft['revision']
+            self.publish_control_observation()
+            return self.control_state()
     def action(self,action):
         with self.lock:
             if action=='pause': self.gate.paused=True
@@ -91,9 +120,13 @@ def handler(console):
             if not self.bridge_authorized(): return self.send(403,'Forbidden')
             try:
                 with console.lock:
-                    if action is not None: console.action(action)
+                    if action=='apply':
+                        n=int(self.headers.get('Content-Length','0'))
+                        if not 0<n<=8192: raise ValueError('body size')
+                        console.apply_draft(json.loads(self.rfile.read(n)))
+                    elif action is not None: console.action(action)
                     result=console.control_state()
-            except ValueError: return self.send(409,'Rejected')
+            except (ValueError,KeyError,TypeError,ArithmeticError): return self.send(409,'Rejected')
             except Exception: return self.send(503,'Unconfirmed')
             return self.send(200,json.dumps(result),'application/json')
         def do_GET(self):
@@ -106,7 +139,7 @@ def handler(console):
         def do_POST(self):
             from urllib.parse import parse_qs
             if not self.valid_host(): return self.send(403,'Forbidden')
-            if self.path in ('/bridge/start','/bridge/pause','/bridge/emergency'):
+            if self.path in ('/bridge/start','/bridge/pause','/bridge/emergency','/bridge/apply'):
                 return self.bridge(self.path.rsplit('/',1)[1])
             if self.path!='/': return self.send(403,'Forbidden')
             try:
