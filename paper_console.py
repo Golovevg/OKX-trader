@@ -5,12 +5,23 @@ from copy import deepcopy
 from dataclasses import replace
 from recovery import atomic_write, canonical
 from pathlib import Path
+from contextlib import contextmanager
+import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from multi_runtime import MultiRuntime
 from strategy_router import Rule, Quote
 from paper_cycle import PaperCycle
 from risk_engine import Limits, RiskEngine
 from okx_data import BARS
+
+@contextmanager
+def exclusive_state(directory):
+    p=Path(directory); p.mkdir(parents=True,exist_ok=True)
+    with (p/'.engine.lock').open('a') as lock:
+        try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError: raise RuntimeError('state directory already in use') from None
+        try: yield
+        finally: fcntl.flock(lock,fcntl.LOCK_UN)
 
 class Gate:
     def __init__(self): self.paused=True
@@ -50,11 +61,12 @@ class Console:
         if self.config.get('specifications_verified') is not True: raise ValueError('verify contract specifications before running')
         self.gate=Gate(); self.runtime=MultiRuntime(p/'state.json',self.gate,capital,self.config['max_positions']); self.runtime.risk.limits=limits
         self.cycle=PaperCycle(self.runtime,rules,specs,p/'report.json'); self.lock=threading.RLock(); self.report=None; self.error=None; self.token=secrets.token_urlsafe(32)
+        self.worker_thread=None; self.stop_requested=threading.Event()
         self.bridge_token=os.getenv('OKX_PAPER_BRIDGE_TOKEN')
         if self.bridge_token is not None and len(self.bridge_token)<32: raise ValueError('bridge token too short')
     def control_state(self):
         with self.lock:
-            return dict(mode='offline_paper',paused=self.gate.paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,live_trading=False,applied_revision=self.applied_revision)
+            return dict(mode='offline_paper',paused=self.gate.paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,live_trading=False,applied_revision=self.applied_revision,worker_alive=self.worker_thread is not None and self.worker_thread.is_alive(),flat=not self.runtime.meta and not self.runtime.risk.pending)
     def apply_draft(self,draft):
         # Only settings that this existing SWAP simulator can actually enforce.
         with self.lock:
@@ -87,7 +99,10 @@ class Console:
             return self.control_state()
     def action(self,action):
         with self.lock:
-            if action=='pause': self.gate.paused=True
+            if action=='pause':
+                self.gate.paused=True
+                for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
+                self.runtime.persist()
             elif action=='start':
                 if self.runtime.risk.halted or self.runtime.sim.halted: raise ValueError('halted; operator reconciliation required')
                 self.gate.paused=False
@@ -120,7 +135,28 @@ class Console:
             r=self.runtime
             return deepcopy(dict(mode='offline_paper',paused=self.gate.paused,halted=r.risk.halted or r.sim.halted,report=self.report,error=self.error,account=r.account(),peak=r.peak,positions={i:dict(**{k:v for k,v in r.meta.get(i,{}).items() if k != "entry"}, quantity=p.quantity, entry=p.entry, entry_order_id=r.meta.get(i,{}).get("entry"), mark=r.marks.get(i)) for i,p in r.ledger.positions.items() if p.quantity},fills=[vars(f) for f in r.sim.fills[-100:]],config=self.config))
     def worker(self):
-        while True: self.step(); time.sleep(self.config['interval'])
+        try:
+            while not self.stop_requested.is_set():
+                self.step()
+                self.stop_requested.wait(self.config['interval'])
+        finally:
+            with self.lock:
+                self.gate.paused=True
+                self.runtime.risk.halted=True
+                for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
+                try: self.runtime.persist()
+                finally: self.publish_control_observation()
+    def start_worker(self):
+        with self.lock:
+            if self.worker_thread is not None: raise RuntimeError('worker already started')
+            self.worker_thread=threading.Thread(target=self.worker,daemon=True)
+            self.worker_thread.start()
+    def request_shutdown(self):
+        with self.lock:
+            if not self.gate.paused or self.runtime.meta or self.runtime.risk.pending:
+                raise ValueError('pause and reconcile all positions before shutdown')
+            self.stop_requested.set()
+            return self.control_state()
 
 def handler(console):
     class Handler(BaseHTTPRequestHandler):
@@ -138,11 +174,13 @@ def handler(console):
                         n=int(self.headers.get('Content-Length','0'))
                         if not 0<n<=8192: raise ValueError('body size')
                         console.apply_draft(json.loads(self.rfile.read(n)))
+                    elif action=='shutdown': console.request_shutdown()
                     elif action is not None: console.action(action)
                     result=console.control_state()
             except (ValueError,KeyError,TypeError,ArithmeticError): return self.send(409,'Rejected')
             except Exception: return self.send(503,'Unconfirmed')
-            return self.send(200,json.dumps(result),'application/json')
+            self.send(200,json.dumps(result),'application/json')
+            if action=='shutdown': threading.Thread(target=self.server.shutdown,daemon=True).start()
         def do_GET(self):
             if not self.valid_host(): return self.send(403,'Forbidden')
             if self.path=='/bridge/status': return self.bridge()
@@ -153,7 +191,7 @@ def handler(console):
         def do_POST(self):
             from urllib.parse import parse_qs
             if not self.valid_host(): return self.send(403,'Forbidden')
-            if self.path in ('/bridge/start','/bridge/pause','/bridge/emergency','/bridge/apply'):
+            if self.path in ('/bridge/start','/bridge/pause','/bridge/emergency','/bridge/apply','/bridge/shutdown'):
                 return self.bridge(self.path.rsplit('/',1)[1])
             if self.path!='/': return self.send(403,'Forbidden')
             try:
@@ -169,5 +207,11 @@ def handler(console):
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--config',required=True); p.add_argument('--directory',default='paper_state'); p.add_argument('--port',type=int,default=8765); p.add_argument('--validate',action='store_true'); a=p.parse_args()
     if a.validate: load(a.config); print('Configuration valid (not exchange verified)'); return
-    c=Console(a.config,a.directory); server=ThreadingHTTPServer(('127.0.0.1',a.port),handler(c)); threading.Thread(target=c.worker,daemon=True).start(); print(f'http://127.0.0.1:{a.port}',flush=True); server.serve_forever()
+    with exclusive_state(a.directory):
+        c=Console(a.config,a.directory)
+        with ThreadingHTTPServer(('127.0.0.1',a.port),handler(c)) as server:
+            c.start_worker(); print(f'http://127.0.0.1:{a.port}',flush=True)
+            try: server.serve_forever()
+            finally:
+                c.stop_requested.set(); c.worker_thread.join()
 if __name__=='__main__': main()
