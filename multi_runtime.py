@@ -50,8 +50,14 @@ class MultiRuntime(ContinuousRuntime):
                 old=self.path.read_bytes()
                 envelope=json.loads(old); previous=envelope['state']
                 if previous['version']!=1 or hashlib.sha256(canonical(previous)).hexdigest()!=envelope['sha256']: raise ValueError('checksum')
-                if previous==s: return  # unchanged state: no redundant disk writes
-                atomic_write(self.path.with_name(self.path.name+'.bak'),old)
+                backup=self.path.with_name(self.path.name+'.bak')
+                if previous==s:
+                    # An explicit repeat persist must refresh a lagging backup.
+                    # Only skip when both durable copies already agree.
+                    if not backup.exists() or backup.read_bytes()!=old:
+                        atomic_write(backup,old)
+                    return
+                atomic_write(backup,old)
             atomic_write(self.path,canonical(dict(state=s,sha256=hashlib.sha256(canonical(s)).hexdigest())))
         except Exception:
             self.sim.halt(); self.risk.halted=True; raise
