@@ -117,7 +117,7 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
     if peak < initial: raise ValueError('prior peak below equity')
     max_dd = 1-initial/peak
     fees = slip = carry_total = D(0)
-    positions = {}; blocked = {}; trades = []; curve = []; rejected = Counter()
+    positions = {}; blocked = {}; trades = []; exit_fills=[]; curve = []; rejected = Counter()
     liquidity={}; pending_exits={}
     def equity(marks):
         return cash + sum((p['margin_model'].mark(marks[k],D(0),D(0))['equity']-p['margin_model'].collateral+p['fee']) if 'margin_model' in p else p['q']*p['side']*(marks[k]-p['entry']) for k,p in positions.items())
@@ -155,9 +155,12 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
                 p['margin_model']=replace(model,**{k:getattr(model,k)-getattr(part,k) for k in fields})
         else: cash+=pnl-fee
         fees+=fee; slip+=q*abs(fill-price)
-        trades.append(dict(instrument=k,side=p['side'],entry_ts=p['ts'],exit_ts=ts,entry=p['entry'],exit=fill,quantity=q,net=pnl-fee-entry_fee-carry_cost,reason=pending_exits[k]))
+        net=pnl-fee-entry_fee-carry_cost
+        exit_fills.append(dict(instrument=k,side=p['side'],entry_ts=p['ts'],exit_ts=ts,entry=p['entry'],exit=fill,quantity=q,net=net,reason=pending_exits[k]))
+        p['closed_qty']+=q; p['exit_value']+=q*fill; p['realized_net']+=net
         liquidity[k]=max(D(0),liquidity[k]-needed*fraction)
         if q==p['q']:
+            trades.append(dict(instrument=k,side=p['side'],entry_ts=p['ts'],exit_ts=ts,entry=p['entry'],exit=p['exit_value']/p['closed_qty'],quantity=p['closed_qty'],net=p['realized_net'],reason=pending_exits[k]))
             del positions[k]; del pending_exits[k]
         else:
             p['q']-=q; p['fee']-=entry_fee
@@ -201,10 +204,10 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
         mark(op)
         for k in sorted(positions):
             p=positions[k]
-            if k in pending_exits:
-                close(k,op[k],ts,pending_exits[k])
-            elif breached(k,op[k]):
+            if breached(k,op[k]):
                 close(k,op[k],ts,'maintenance_gap');engine.halted=True
+            elif k in pending_exits:
+                close(k,op[k],ts,pending_exits[k])
             elif p['side']*(op[k]-p['stop']) <= 0:
                 blocked[k]=p['side']; close(k,op[k],ts,'gap_stop')
         mark(op)
@@ -240,7 +243,7 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
                     engine.resolve(oid,exchange_confirmed=True);rejected['maintenance_entry']+=1;continue
                 liquidity[k]-=q
                 cash-=fee; fees+=fee; slip+=q*abs(fill-price)
-                positions[k]=dict(id=oid,side=side,q=q,entry=fill,stop=stop,ts=ts,fee=fee,carry=D(0),borrow=q*fill*(1-1/sp.leverage))
+                positions[k]=dict(id=oid,side=side,q=q,entry=fill,stop=stop,ts=ts,fee=fee,carry=D(0),closed_qty=D(0),exit_value=D(0),realized_net=D(0),borrow=q*fill*(1-1/sp.leverage))
                 if sp.market=='margin':
                     positions[k]['margin_model']=open_position(side,q,fill,sp.leverage,sp.fee)
                 engine.resolve(oid,exchange_confirmed=True) # synthetic synchronous fill only
@@ -256,10 +259,9 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
         for k in sorted(positions):
             p=positions[k]; _,h,l,_=prices[k][i]
             adverse_price=l if p['side']==1 else h
-            if k in pending_exits: continue
             if breached(k,adverse_price):
                 close(k,adverse_price,ts,'maintenance_stress');engine.halted=True
-            elif (p['side']==1 and l<=p['stop']) or (p['side']==-1 and h>=p['stop']):
+            elif k not in pending_exits and ((p['side']==1 and l<=p['stop']) or (p['side']==-1 and h>=p['stop'])):
                 blocked[k]=p['side']; close(k,p['stop'],ts,'stop')
         adverse={k:(prices[k][i][2] if positions[k]['side']==1 else prices[k][i][1]) if k in positions else cl[k] for k in names}
         mark(adverse)
@@ -271,4 +273,4 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
     wins=sum((t['net'] for t in trades if t['net']>0),D(0))
     losses=-sum((t['net'] for t in trades if t['net']<0),D(0))
     final=equity(cl)
-    return dict(peak=peak,final=final,return_pct=100*(final/initial-1),unclosed_positions={k:p['q']*p['side'] for k,p in positions.items()},volume_participation=volume_participation,liquidity_model='shared_previous_bar_volume_proxy_not_order_book',max_dd=max_dd,halted=engine.halted,fees=fees,slippage=slip,carry=carry_total,trades=trades,equity=curve,rejected=dict(rejected),profit_factor=wins/losses if losses else None,win_rate=D(sum(t['net']>0 for t in trades))/len(trades) if trades else None,conditional_costs=True,maintenance_mode='explicit_scenario' if all(getattr(s.spec,'maintenance_rate',None) is not None or s.spec.market=='spot' for s in series.values()) else 'incomplete',funding_price_proxy='bar_open',funding_order='before_execution')
+    return dict(peak=peak,final=final,return_pct=100*(final/initial-1),unclosed_positions={k:p['q']*p['side'] for k,p in positions.items()},volume_participation=volume_participation,liquidity_model='shared_previous_bar_volume_proxy_not_order_book',max_dd=max_dd,halted=engine.halted,fees=fees,slippage=slip,carry=carry_total,trades=trades,exit_fills=exit_fills,equity=curve,rejected=dict(rejected),profit_factor=wins/losses if losses else None,win_rate=D(sum(t['net']>0 for t in trades))/len(trades) if trades else None,conditional_costs=True,maintenance_mode='explicit_scenario' if all(getattr(s.spec,'maintenance_rate',None) is not None or s.spec.market=='spot' for s in series.values()) else 'incomplete',funding_price_proxy='bar_open',funding_order='before_execution')
