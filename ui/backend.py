@@ -10,6 +10,7 @@ from experiments import Experiment, save_experiment, experiments
 from portfolios import Portfolio, save_portfolio, portfolios
 from terminal import snapshot
 from monitor import monitor
+from research_jobs import enqueue, jobs
 
 ROOT = Path(__file__).resolve().parent
 app = FastAPI(title="OKX-trader UI", docs_url=None, redoc_url=None, openapi_url=None)
@@ -28,7 +29,7 @@ def status():
         "data": {"state": "unknown"},
         "trading_enabled": False,
         "mode": "research",
-        "version": os.getenv("OKX_UI_VERSION", "0.1.6"),
+        "version": os.getenv("OKX_UI_VERSION", "0.1.7"),
     }
 
 @app.get("/api/strategies")
@@ -72,6 +73,17 @@ def terminal():
 @app.get("/api/monitor")
 def monitoring():
     return monitor()
+
+@app.get("/api/jobs")
+def research_jobs():
+    return jobs()
+
+@app.post("/api/experiments/{experiment_id}/run",status_code=202)
+def run_experiment(experiment_id:str):
+    try:
+        return enqueue(experiment_id)
+    except (ValueError, KeyError, TypeError, ArithmeticError, OSError) as exc:
+        raise HTTPException(status_code=422,detail=str(exc) if isinstance(exc,ValueError) else "Invalid scenario inputs") from exc
 
 DIST = ROOT / "dist"
 if DIST.is_dir():

@@ -14,3 +14,6 @@ Frontend: npm install && npm run build. Lockfile предстоит зафикс
 Мониторинг читает контрольные точки истории 14 инструментов в режиме SQLite read-only и показывает наблюдаемые строки, отдельно от факта завершения по отчёту качества. Состояние процессов, Telegram и ИИ не подтверждается. Существующий Compose-проект не изменён. UI не исполняет сделки.
 
 Для Mac M1: `OKX_UI_PLATFORM=linux/arm64 docker compose -f ui/compose.yaml --profile ui build` и аналогично `up -d ui`. CI проверяет ядро, API, TypeScript и отдельные контейнеры AMD64/ARM64 без торговли.
+
+## Offline research worker
+Create workspace/research_inputs before starting UI. Place scenario.json with instruments mapping (same item schema as research_cli.py manifest: spec, candles, funding/calendar or borrow_per_bar). All paths must be relative to that directory. Candles must contain exactly the pre-holdout range, not the full two-year dataset. No default fees or borrow. Start worker explicitly: docker compose -f ui/compose.yaml --profile ui --profile worker up -d ui worker. Worker has no network; at most two instruments and one risk per job. First out-of-sample fold begins at validation_start; 30-day complete folds only. Results stored in ui_state. A crash marks running job interrupted on worker restart. Combination execution not implemented.

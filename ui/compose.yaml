@@ -5,7 +5,7 @@ services:
     build:
       context: ..
       dockerfile: ui/Dockerfile
-    image: okx-trader-ui:0.1.6
+    image: okx-trader-ui:0.1.7
     platform: "${OKX_UI_PLATFORM:-linux/amd64}"
     init: true
     read_only: true
@@ -29,6 +29,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ../workspace/research_inputs
+        target: /research-inputs
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       OKX_PAPER_READ_DIR: /paper-read
       OKX_HISTORY_READ_DIR: /history-read
@@ -38,6 +44,30 @@ services:
       interval: 30s
       timeout: 8s
       retries: 3
+
+  worker:
+    profiles: ["worker"]
+    image: okx-trader-ui:0.1.7
+    platform: "${OKX_UI_PLATFORM:-linux/amd64}"
+    command: ["python","research_jobs.py"]
+    network_mode: none
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1.0
+    mem_limit: 2g
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=64m
+    volumes:
+      - ui_state:/ui-state
+      - type: bind
+        source: ../workspace/research_inputs
+        target: /research-inputs
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: "no"
 
 volumes:
   ui_state:
