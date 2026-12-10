@@ -32,7 +32,8 @@ class Admin(Dashboard):
                 self.flush(); self.archive.record('health',{'mode':'offline_paper'}); self.db_ok=True
             except Exception:
                 self.db_ok=False; self.gate.paused=True
-            super().step()
+        super().step()
+        with self.lock:
             try:
                 self.collect(); self.flush()
             except Exception:
