@@ -82,3 +82,16 @@ class ConsoleTests(unittest.TestCase):
   self.assertRaises(ValueError,self.r.apply_draft,{**draft,'revision':2,'capital':'101'})
   self.r.action('start')
   self.assertRaises(ValueError,self.r.apply_draft,{**draft,'revision':2})
+
+ def test_applied_revision_survives_restart(self):
+  draft=dict(mode='paper',revision=1,capital='100',reserve_pct='0',risk_pct='.25',drawdown_pct='10',markets={k:dict(enabled=k=='SWAP',weight_pct='100' if k=='SWAP' else '0',leverage='2' if k=='SWAP' else None) for k in ('SWAP','SPOT','MARGIN','FUTURES')})
+  self.r.apply_draft(draft)
+  restored=Console(self.f,self.p/'state')
+  from decimal import Decimal as D
+  self.assertEqual(restored.control_state()['applied_revision'],1)
+  self.assertEqual(restored.runtime.risk.limits.risk,D('.0025'))
+  self.assertTrue(restored.gate.paused)
+  self.assertTrue(restored.control_state()['halted'])
+  saved=self.p/'state'/'applied_config.json'
+  saved.write_text('{}')
+  with self.assertRaises((ValueError,KeyError)): Console(self.f,self.p/'state')
