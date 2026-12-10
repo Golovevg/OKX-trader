@@ -48,7 +48,7 @@ def qualify_fixed(result, initial, limits):
     sharpe=result["sharpe"]
     qualified=bool(len(nets)>=200 and pf is not None and pf.is_finite()
                    and pf>=D("1.5") and sharpe is not None and isfinite(sharpe)
-                   and sharpe>=1 and not result["halted"]
+                   and sharpe>=1 and not result["halted"] and not result.get("unclosed_positions")
                    and D(str(result["max_dd"]))<=limits.drawdown
                    and D(str(result["final"]))>D(str(initial))
                    and sum(nets,D(0))>0)
