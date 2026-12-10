@@ -14,3 +14,12 @@ class DashboardTests(unittest.TestCase):
   self.assertIsNone(metrics([])['win_rate']); self.assertIsNone(daily_sharpe([(0,'100'),(86400000,'101')]))
  def test_render(self):
   s=dict(account={'equity':D(100)},paused=True,halted=False,error=None,history=[[1,'100','100']],analytics={'total':metrics([]),'groups':{}},sharpe=None,positions={'<script>':1},fills=[],report=None,config={}); h=render(s,'token'); self.assertIn('&lt;script&gt;',h); self.assertIn('polyline',h); self.assertIn('simulation only',h)
+
+ def test_compaction_preserves_daily_sharpe(self):
+  from paper_dashboard import compact_history,HISTORY_RECENT,DAY_MS
+  samples=[[d*DAY_MS+i*1000,str(100+d+(d%3)*i/1000),'200'] for d in range(45) for i in range(100)]
+  compact=compact_history(samples)
+  self.assertLessEqual(len(compact),HISTORY_RECENT+45)
+  self.assertEqual(compact[-HISTORY_RECENT:],samples[-HISTORY_RECENT:])
+  self.assertEqual(daily_sharpe([(t,e) for t,e,p in compact]),daily_sharpe([(t,e) for t,e,p in samples]))
+  self.assertEqual(compact_history(compact),compact)
