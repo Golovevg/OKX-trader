@@ -35,3 +35,26 @@ class MultiTests(unittest.TestCase):
         req=replace(self.req('ETH'),quote_ms=15002)
         self.assertEqual(self.r.submit(req,D(120),15002).reason,'unreconciled_or_stale_exposure')
         self.assertTrue(self.r.risk.halted)
+
+    def test_clean_flat_shutdown_seal_is_one_use(self):
+        self.store.paused=True
+        self.r.persist(clean_shutdown=True)
+        restored=MultiRuntime(self.p,self.store,D(10000))
+        self.assertFalse(restored.risk.halted)
+        self.assertFalse(restored.sim.halted)
+        self.assertFalse(restored.ready())
+        self.store.paused=False
+        self.assertTrue(restored.ready())
+        crashed=MultiRuntime(self.p,self.store,D(10000))
+        self.assertTrue(crashed.risk.halted)
+    def test_clean_seal_rejects_open_or_halted_state(self):
+        with self.assertRaises(ValueError): self.r.persist(clean_shutdown=True)
+        self.enter(); self.store.paused=True
+        with self.assertRaises(ValueError): self.r.persist(clean_shutdown=True)
+    def test_backup_clean_seal_never_reenables_entries(self):
+        self.store.paused=True
+        self.r.persist(clean_shutdown=True)
+        self.r.persist()
+        self.p.write_bytes(b'broken')
+        restored=MultiRuntime(self.p,self.store,D(10000))
+        self.assertTrue(restored.risk.halted)
