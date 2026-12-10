@@ -3,7 +3,7 @@ from decimal import Decimal as D
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from time import time, sleep
-from threading import RLock
+from threading import RLock, Lock
 from okx_data import public_get, BARS, validate
 from strategy_router import Scanner
 from recovery import atomic_write, canonical
@@ -15,7 +15,7 @@ class PaperCycle:
         self.runtime=runtime; self.scanner=Scanner(runtime,rules,checkpoint=Path(report).with_name(Path(report).name+'.strategy-state.json')); self.specs=specs
         self.report=report; self.get=get; self.clock=clock
         self.rules=tuple(self.scanner.rules)
-        self.lock=RLock()
+        self.lock=RLock(); self.poll_lock=Lock(); self.generation=0
         if any(r.interval_ms not in BARS.values() or r.instrument not in specs for r in self.rules):
             raise ValueError('missing specification or unsupported interval')
     def history(self, instrument, interval, required):
@@ -46,6 +46,13 @@ class PaperCycle:
         return ordered
 
     def step(self):
+        with self.poll_lock:
+            return self._step()
+
+    def _step(self):
+        with self.lock:
+            generation=self.generation
+            specs=dict(self.specs)
         histories={}; quotes={}; sizes={}; error=None
         errors=[]
         def fail(exc):
@@ -57,7 +64,7 @@ class PaperCycle:
         def fetch(i):
             rows=self.get('/api/v5/market/books',dict(instId=i,sz='20'))
             if len(rows)!=1: raise ValueError('book snapshot count')
-            r=rows[0]; spec=self.specs[i]
+            r=rows[0]; spec=specs[i]
             if 'instId' in r and r['instId']!=i: raise ValueError('book identity')
             def levels(raw,side):
                 if not 1<=len(raw)<=20: raise ValueError('invalid book depth')
@@ -74,8 +81,8 @@ class PaperCycle:
             q=replace(spec,timestamp=int(r['ts']),bid=bids[0][0],ask=asks[0][0])
             if q.bid>=q.ask: raise ValueError('crossed or locked book')
             return q,(bids,asks)
-        with ThreadPoolExecutor(max_workers=min(8,max(1,len(self.specs)))) as pool:
-            futures={pool.submit(fetch,i):i for i in sorted(self.specs)}
+        with ThreadPoolExecutor(max_workers=min(8,max(1,len(specs)))) as pool:
+            futures={pool.submit(fetch,i):i for i in sorted(specs)}
             for future in as_completed(futures):
                 i=futures[future]
                 try:
@@ -109,14 +116,15 @@ class PaperCycle:
                             if not 0<=self.clock()-q.timestamp<=self.runtime.risk.limits.max_age_ms: raise ValueError('stale refreshed quote')
                             if q.timestamp<self.runtime.sim.last.get(i,-1): raise ValueError('regressed book timestamp')
                             quotes[i]=q
-                            if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,D(0),book=book)
+                            with self.lock:
+                                if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,D(0),book=book)
                 now=self.clock()
                 if any(not 0<=now-q.timestamp<=self.runtime.risk.limits.max_age_ms for q in quotes.values()): raise ValueError('stale quote')
                 # A bar boundary may have elapsed during collection; retry next cycle.
                 if any(int(rows[-1][0])+interval!=(now//interval)*interval for (_,interval),rows in histories.items()):
                     return self.write_report(None)
                 with self.lock:
-                    if not self.runtime.risk.halted and not self.runtime.sim.halted and self.runtime.store.status()['paused'] is False:
+                    if generation==self.generation and not self.runtime.risk.halted and not self.runtime.sim.halted:
                         self.scanner.scan(histories,quotes,now)
             except Exception as exc: fail(exc)
         with self.lock:
