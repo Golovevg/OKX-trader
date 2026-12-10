@@ -99,10 +99,14 @@ class Console:
             return self.control_state()
     def action(self,action):
         with self.lock:
+            self.report=None
             if action=='pause':
                 self.gate.paused=True
                 for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
-                self.runtime.persist()
+                try: self.runtime.persist()
+                except Exception:
+                    Path(self.cycle.report).unlink(missing_ok=True)
+                    raise
             elif action=='start':
                 if self.stop_requested.is_set(): raise ValueError('shutdown requested')
                 if self.runtime.risk.halted or self.runtime.sim.halted: raise ValueError('halted; operator reconciliation required')
@@ -110,7 +114,10 @@ class Console:
             elif action=='emergency':
                 self.gate.paused=True; self.runtime.risk.halted=True
                 for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
-                self.runtime.persist()
+                try: self.runtime.persist()
+                except Exception:
+                    Path(self.cycle.report).unlink(missing_ok=True)
+                    raise
             else: raise ValueError('unknown action')
             self.report=None  # prior cycle no longer describes current controls
             self.publish_control_observation()
@@ -129,8 +136,12 @@ class Console:
             except Exception as e:
                 self.gate.paused=True; self.runtime.risk.halted=True; self.report=None; self.error=type(e).__name__
                 for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
-                self.runtime.persist()
-                self.publish_control_observation()
+                try:
+                    self.runtime.persist()
+                    self.publish_control_observation()
+                except Exception:
+                    # No old healthy report after a persistence failure.
+                    Path(self.cycle.report).unlink(missing_ok=True)
     def snapshot(self):
         with self.lock:
             r=self.runtime
@@ -180,8 +191,9 @@ def handler(console):
                     result=console.control_state()
             except (ValueError,KeyError,TypeError,ArithmeticError): return self.send(409,'Rejected')
             except Exception: return self.send(503,'Unconfirmed')
-            self.send(200,json.dumps(result),'application/json')
-            if action=='shutdown': threading.Thread(target=self.server.shutdown,daemon=True).start()
+            try: self.send(200,json.dumps(result),'application/json')
+            finally:
+                if action=='shutdown': threading.Thread(target=self.server.shutdown,daemon=True).start()
         def do_GET(self):
             if not self.valid_host(): return self.send(403,'Forbidden')
             if self.path=='/bridge/status': return self.bridge()
