@@ -7,6 +7,7 @@ import os
 from strategy_catalog import catalog
 from combinations import Combination, save, list_saved
 from experiments import Experiment, save_experiment, experiments
+from portfolios import Portfolio, save_portfolio, portfolios
 
 ROOT = Path(__file__).resolve().parent
 app = FastAPI(title="OKX-trader UI", docs_url=None, redoc_url=None, openapi_url=None)
@@ -25,7 +26,7 @@ def status():
         "data": {"state": "unknown"},
         "trading_enabled": False,
         "mode": "research",
-        "version": os.getenv("OKX_UI_VERSION", "0.1.3"),
+        "version": os.getenv("OKX_UI_VERSION", "0.1.4"),
     }
 
 @app.get("/api/strategies")
@@ -48,6 +49,17 @@ def list_experiments():
 def create_experiment(plan: Experiment):
     try:
         return save_experiment(plan)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+@app.get("/api/portfolios")
+def list_portfolios():
+    return portfolios()
+
+@app.post("/api/portfolios", status_code=201)
+def create_portfolio(plan: Portfolio):
+    try:
+        return save_portfolio(plan)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

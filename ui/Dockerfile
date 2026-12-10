@@ -7,7 +7,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY ui/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY ui/backend.py ui/strategy_catalog.py ui/combinations.py ui/experiments.py strategies.py ./
+COPY ui/backend.py ui/strategy_catalog.py ui/combinations.py ui/experiments.py ui/portfolios.py strategies.py ./
 COPY --from=build /src/dist ./dist
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 RUN mkdir -p /ui-state && chown 10001:10001 /ui-state
