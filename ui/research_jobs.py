@@ -29,7 +29,7 @@ def inputs():
 def job_dir():
     return Path(os.getenv("OKX_RESEARCH_RESULTS","/ui-state/results"))
 
-def manifest_for(plan, root=None):
+def manifest_for(plan, root=None, *, joint=False):
     """Only operator-provisioned scenario input; never use unapproved cost defaults."""
     root=Path(root or inputs()).resolve()
     if plan["method"]!="walk_forward":
@@ -43,8 +43,8 @@ def manifest_for(plan, root=None):
             if name in market_types:raise ValueError("Separate SPOT and MARGIN jobs required")
             market_types[name]=market.lower() if plan.get("market_semantics_version")==2 else ("swap" if market=="SWAP" else "margin")
     names=list(market_types)
-    if len(names)>2:
-        raise ValueError("First release supports at most two instruments per job")
+    if len(names)>(14 if joint else 2):
+        raise ValueError("Instrument count exceeds scenario capacity")
     path=root/"scenario.json"
     if not path.is_file(): raise ValueError("Missing operator scenario.json")
     if path.stat().st_size>1000000: raise ValueError("Scenario configuration too large")
@@ -131,7 +131,10 @@ def enqueue(experiment_id):
         row=c.execute("SELECT payload FROM experiments WHERE id=?",(experiment_id,)).fetchone()
         if row is None: raise ValueError("Experiment not found")
         plan=json.loads(row[0])
-        manifests=[manifest_for({**plan,"assets":[asset],"markets":[market],"risks_pct":[risk]}) for asset in plan["assets"] for market in plan["markets"] for risk in plan["risks_pct"]]
+        if plan.get("joint_risk") is True:
+            manifests=[manifest_for({**plan,"risks_pct":[risk]},joint=True) for risk in plan["risks_pct"]]
+        else:
+            manifests=[manifest_for({**plan,"assets":[asset],"markets":[market],"risks_pct":[risk]}) for asset in plan["assets"] for market in plan["markets"] for risk in plan["risks_pct"]]
         # Freeze input hashes as well as configuration; cache repeated batch inputs.
         cache={}
         for manifest in manifests:
