@@ -17,8 +17,8 @@ def enqueue_evaluation(ident,kind,scenario):
         row=c.execute("SELECT experiment_id,status FROM research_jobs WHERE id=?",(ident,)).fetchone()
         if row is None or row[1]!="completed":raise ValueError("Completed validation required")
         p=json.loads((job_dir()/ident/"result.json").read_text())
-        lock=freeze(p);f=lock["frozen"]
         plan=json.loads(c.execute("SELECT payload FROM experiments WHERE id=?",(row[0],)).fetchone()[0])
+        lock=freeze(p,holdout_end=plan["end_exclusive"]);f=lock["frozen"]
         begin=timestamp(f["holdout_start"]) if kind=="holdout" else f["validation_start_ms"]
         end=timestamp(plan["end_exclusive"]) if kind=="holdout" else f["validation_end_ms"]
         start=begin-f["warmup"]*300000

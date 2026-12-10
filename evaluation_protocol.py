@@ -15,7 +15,7 @@ SCENARIOS={"baseline":(1,1,1),"fee_2x":(2,1,1),"slippage_2x":(1,2,1),"slippage_3
 def canonical_hash(obj):
     return hashlib.sha256(json.dumps(obj,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
 
-def freeze(payload):
+def freeze(payload,*,holdout_end=None):
     """Choose the most frequently selected eligible validation candidate; ties by index."""
     if payload["mode"]!="scenario_only":raise ValueError("Expected validation result")
     m=payload["manifest"];r=payload["result"]
@@ -30,6 +30,10 @@ def freeze(payload):
     if not counts:raise ValueError("No eligible validation selection")
     index=min(counts,key=lambda i:(-counts[i],i))
     frozen={"candidate":m["candidates"][index],"index":index,"selection_counts":counts,"limits":m["limits"],"initial":m["settings"]["initial"],"warmup":m["settings"]["warmup"],"holdout_start":m["holdout_start"],"validation_start_ms":r["folds"][0]["test_start"],"validation_end_ms":r["folds"][-1]["test_end_exclusive"],"instruments":{n:{"spec":v["spec"],"borrow_per_bar":v.get("borrow_per_bar")} for n,v in m["instruments"].items()},"validation_sha256":canonical_hash(payload),"code_sha256":payload["code_sha256"]}
+    if holdout_end is not None:
+        from okx_reference import timestamp
+        if timestamp(holdout_end)<=timestamp(frozen["holdout_start"]):raise ValueError("Invalid holdout endpoint")
+        frozen["holdout_end"]=holdout_end
     # String keys ensure the hash survives JSON serialization.
     frozen["selection_counts"]={str(k):v for k,v in counts.items()}
     return {"frozen":frozen,"sha256":canonical_hash(frozen)}
