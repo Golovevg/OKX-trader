@@ -48,7 +48,7 @@ def research(manifest, output, progress=None):
         if m["candidates"]!=[frozen["candidate"]] or m["limits"]!=frozen["limits"] or m["settings"]["initial"]!=frozen["initial"] or m["settings"]["warmup"]!=frozen["warmup"] or m["holdout_start"]!=frozen["holdout_start"]:raise ValueError("Frozen parameters changed")
         if {n:{"spec":v["spec"],"borrow_per_bar":v.get("borrow_per_bar")} for n,v in m["instruments"].items()}!=frozen["instruments"]:raise ValueError("Frozen instruments changed")
         actual={p.name:digest(p) for p in Path(__file__).parent.glob("*.py") if p.name in frozen["code_sha256"]}
-        for name in ("strategies.py","multiframe.py","combination_math.py","portfolio_v3.py","risk_engine.py","margin_accounting.py","portfolio.py","portfolio_walkforward_v3.py"):
+        for name in ("strategies.py","multiframe.py","combination_math.py","portfolio_v3.py","risk_engine.py","margin_accounting.py","portfolio.py","portfolio_walkforward_v3.py","evaluation_protocol.py"):
             if actual.get(name)!=frozen["code_sha256"].get(name) or name not in actual:raise ValueError("Frozen kernel changed")
         if evaluation["kind"]=="holdout":
             begin=holdout
