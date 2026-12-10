@@ -17,7 +17,7 @@ class PaperCycle:
         self.runtime=runtime; self.scanner=Scanner(runtime,rules,checkpoint=Path(report).with_name(Path(report).name+'.strategy-state.json')); self.specs=specs
         self.report=report; self.get=get; self.clock=clock
         self.rules=tuple(self.scanner.rules)
-        self.lock=RLock(); self.poll_lock=Lock(); self.generation=0
+        self.lock=RLock(); self.poll_lock=Lock(); self.generation=0; self.retired=False
         if any(r.interval_ms not in BARS.values() or r.instrument not in specs for r in self.rules):
             raise ValueError('missing specification or unsupported interval')
     def history(self, instrument, interval, required):
@@ -53,6 +53,7 @@ class PaperCycle:
 
     def _step(self):
         with self.lock:
+            if self.retired: return None
             generation=self.generation
             specs=dict(self.specs)
         histories={}; quotes={}; sizes={}; error=None
