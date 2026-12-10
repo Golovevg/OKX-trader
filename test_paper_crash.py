@@ -71,3 +71,49 @@ with exclusive_state(sys.argv[2]):
                 self.assertTrue(restored.runtime.risk.halted)
                 self.assertEqual(len(restored.runtime.sim.fills),2)
                 self.assertEqual(restored.runtime.ledger.positions['BTC-USDT-SWAP'].quantity,D(0))
+
+    def test_sigkill_after_history_commit_before_snapshot_ignores_orphan_segment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            cfg=json.loads(Path('paper_config.example.json').read_text())
+            cfg['specifications_verified']=True
+            cfg['capital']='10000'
+            path=root/'config.json'
+            path.write_text(json.dumps(cfg))
+            state=root/'state'
+            child=subprocess.Popen([sys.executable,'-u','-c',"""
+import sys,time
+from pathlib import Path
+from decimal import Decimal as D
+from unittest.mock import patch
+from paper_console import Console,exclusive_state
+from risk_engine import Request
+from recovery import atomic_write
+with exclusive_state(sys.argv[2]):
+    c=Console(sys.argv[1],sys.argv[2]); c.action('start'); r=c.runtime
+    req=Request('entry','BTC-USDT-SWAP','crypto',1,D(100),D(90),D(1),D(1),D(1),D(1),r.sim.fee,D(0),0)
+    assert r.submit(req,D(120),0).accepted
+    def before_snapshot(path,data):
+        if Path(path)==r.path:
+            print('READY',flush=True)
+            time.sleep(60)
+        return atomic_write(path,data)
+    with patch('multi_runtime.atomic_write',side_effect=before_snapshot):
+        r.tick('BTC-USDT-SWAP',1,D(99),D(100),D(1))
+""",str(path),str(state)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            try:
+                self.assertTrue(select.select([child.stdout],[],[],15)[0])
+                line=child.stdout.readline().strip()
+                self.assertEqual(line,'READY',child.stderr.read() if child.poll() is not None else line)
+                child.kill(); self.assertEqual(child.wait(timeout=10),-signal.SIGKILL)
+            finally:
+                if child.poll() is None: child.kill(); child.wait(timeout=10)
+                child.stdout.close(); child.stderr.close()
+            restored=Console(path,state)
+            self.assertTrue(restored.runtime.risk.halted)
+            self.assertEqual(restored.runtime.sim.fills,[])
+            self.assertEqual(restored.runtime.sim.orders['entry'].status,'cancelled')
+            restored.runtime.persist()
+            again=Console(path,state)
+            self.assertEqual(again.runtime.sim.fills,[])
+            self.assertTrue(again.runtime.risk.halted)

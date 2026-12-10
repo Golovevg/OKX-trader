@@ -92,3 +92,18 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(advanced["snapshot_consistency"],"checkpoint_mismatch")
         self.assertEqual(advanced["fills"],[])
         self.assertEqual(advanced["checkpoint_state"],"checksum_ok")
+
+    def test_segmented_checkpoint_verifies_head_and_preview(self):
+        import sqlite3
+        data=b'{"parent":null,"orders":[],"fills":[]}'
+        head=hashlib.sha256(data).hexdigest()
+        with sqlite3.connect(self.root/"state.json.history.sqlite") as db:
+            db.execute("CREATE TABLE segments(digest TEXT PRIMARY KEY,payload BLOB)")
+            db.execute("INSERT INTO segments VALUES (?,?)",(head,data))
+        self.write("state.json",envelope({"version":2,"history_head":head,"history_preview":[]}))
+        current=snapshot(self.root,1000000)
+        self.assertEqual(current["checkpoint_state"],"checksum_ok")
+        self.assertEqual(current["checkpoint_format"],2)
+        with sqlite3.connect(self.root/"state.json.history.sqlite") as db:
+            db.execute("UPDATE segments SET payload=?",(b"corrupt",))
+        self.assertEqual(snapshot(self.root,1000000)["checkpoint_state"],"invalid")

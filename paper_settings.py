@@ -22,7 +22,7 @@ def stage(console, candidate, directory, archive):
     """Stage only; never mutate a running runtime or overwrite its config."""
     with console.lock:
         r=console.runtime
-        if not console.gate.paused or r.meta or any(p.quantity for p in r.ledger.positions.values()) or any(o.status in ('open','partial') for o in r.sim.orders.values()):
+        if not console.gate.paused or r.meta or any(p.quantity for p in r.ledger.positions.values()) or r.sim.active:
             raise ValueError('pause and flatten first')
         candidate=json.loads(json.dumps(candidate,allow_nan=False))
         candidate['specifications_verified']=False

@@ -8,7 +8,7 @@ from paper_console import exclusive_state
 from paper_config_manager import ConfigManager
 from paper_settings import Archive
 from okx_data import public_get
-from recovery import atomic_write, canonical
+from recovery import atomic_write, canonical, record_row
 
 class Admin(Dashboard):
     ARCHIVE_BATCH=1000
@@ -38,7 +38,7 @@ class Admin(Dashboard):
         if capacity<=0: return False
         # Bound temporary fill and decision allocations even after a prolonged outage.
         new_fills=r.sim.fills[self.fill_offset:self.fill_offset+capacity]
-        events=[('fill',dict(fill={k:str(v) if not isinstance(v,(str,int)) else v for k,v in vars(f).items()},instrument=r.sim.orders[f.order_id].instrument,side=r.sim.orders[f.order_id].side)) for f in new_fills]
+        events=[('fill',dict(fill=record_row(f),instrument=r.sim.orders[f.order_id].instrument,side=r.sim.orders[f.order_id].side)) for f in new_fills]
         remaining=capacity-len(events)
         rows=journal.after(self.audit_seen,limit=remaining) if remaining else []
         sequence=rows[-1][0] if rows else self.audit_seen

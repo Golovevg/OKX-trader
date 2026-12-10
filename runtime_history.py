@@ -9,19 +9,18 @@ import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from decimal import Decimal as D
-from recovery import canonical, checksummed
+from recovery import canonical, checksummed, record_row
 
 def history_path(path):
     path=Path(path)
     name=path.name.removesuffix('.bak')
     return path.with_name(name+'.history.sqlite')
 
-def row(obj):
-    return {k:str(v) if isinstance(v,D) else v for k,v in vars(obj).items()}
+def fill_record(sim,f):
+    return dict(**record_row(f),instrument=sim.orders[f.order_id].instrument,side=sim.orders[f.order_id].side)
 
 def preview(sim):
-    return [dict(**row(f),instrument=sim.orders[f.order_id].instrument,side=sim.orders[f.order_id].side) for f in sim.fills[-100:]]
+    return [fill_record(sim,f) for f in sim.fills[-100:]]
 
 class History:
     def __init__(self,path):

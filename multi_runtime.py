@@ -2,8 +2,8 @@
 from continuous_runtime import *
 from risk_engine import Exposure, Limits
 from financial_model import funding
-from recovery import checksummed
-from runtime_history import History, row, preview
+from recovery import checksummed, record_row
+from runtime_history import History, preview
 import sqlite3
 
 class MultiRuntime(ContinuousRuntime):
@@ -65,13 +65,13 @@ class MultiRuntime(ContinuousRuntime):
             s=dict(s,sim=History(path).load(s['history_head'],settings))
         return s
     def persist(self,*,clean_shutdown=False):
-        if clean_shutdown and (self.store.status().get('paused') is not True or self.risk.halted or self.sim.halted or self.meta or self.marks or self.risk.pending or any(p.quantity for p in self.ledger.positions.values()) or any(o.status not in ('filled','cancelled') for o in self.sim.orders.values()) or not self.healthy_account()):
+        if clean_shutdown and (self.store.status().get('paused') is not True or self.risk.halted or self.sim.halted or self.meta or self.marks or self.risk.pending or any(p.quantity for p in self.ledger.positions.values()) or self.sim.active or not self.healthy_account()):
             raise ValueError('clean shutdown requires paused flat healthy engine')
         try:
             if len(self.sim.fills)<self._saved_fills or len(self.sim.orders)<self._saved_orders: raise ValueError('simulator history truncated')
             dirty=self.sim.changed_orders
             if len(self.sim.orders)-self._saved_orders>len(dirty): raise ValueError('untracked orders')
-            head=self.history.append(self._history_head,[row(self.sim.orders[k]) for k in sorted(dirty)],[row(f) for f in self.sim.fills[self._saved_fills:]])
+            head=self.history.append(self._history_head,[record_row(self.sim.orders[k]) for k in sorted(dirty)],[record_row(f) for f in self.sim.fills[self._saved_fills:]])
             s=dict(version=2,clean_shutdown=clean_shutdown,risk_limits=self.limit_identity(),cash_events=self.cash_events,capital=str(self.ledger.capital),history_head=head,history_preview=preview(self.sim),sim_settings=dict(fee=str(self.sim.fee),latency=self.sim.latency,last=self.sim.last),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
             if self.path.exists():
                 old=self.path.read_bytes()

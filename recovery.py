@@ -24,12 +24,13 @@ def checksummed(value, key='state'):
     return data,digest
 
 
+def record_row(obj):
+    return {k:str(v) if isinstance(v,D) else v for k,v in vars(obj).items()}
+
 def encode(sim):
-    def row(obj):
-        return {k: str(v) if isinstance(v, D) else v for k,v in vars(obj).items()}
     state = dict(version=1, fee=str(sim.fee), latency=sim.latency,
-                 orders=[row(o) for o in sim.orders.values()],
-                 fills=[row(f) for f in sim.fills], last=sim.last)
+                 orders=[record_row(o) for o in sim.orders.values()],
+                 fills=[record_row(f) for f in sim.fills], last=sim.last)
     return checksummed(state)[0]
 
 

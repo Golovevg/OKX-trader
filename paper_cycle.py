@@ -9,6 +9,7 @@ from threading import RLock, Lock
 from okx_data import public_get, BARS, validate
 from strategy_router import Scanner
 from recovery import atomic_write, canonical
+from runtime_history import preview
 from execution_sim import positive
 
 class PaperCycle:
@@ -145,7 +146,7 @@ class PaperCycle:
         report['snapshot_version']=1
         report['checkpoint_sha256']=checkpoint_digest
         report['peak']=str(self.runtime.peak)
-        report['fills']=[dict(order_id=f.order_id,instrument=self.runtime.sim.orders[f.order_id].instrument,side=self.runtime.sim.orders[f.order_id].side,quantity=str(f.quantity),price=str(f.price),fee=str(f.fee),timestamp_ms=f.timestamp_ms) for f in self.runtime.sim.fills[-100:]]
+        report['fills']=preview(self.runtime.sim)
         report['snapshot_sha256']=hashlib.sha256(canonical(report)).hexdigest()
         atomic_write(self.report,canonical(report)); return report
     def run(self, interval=5):
