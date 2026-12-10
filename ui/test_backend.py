@@ -74,6 +74,43 @@ class ShellTests(unittest.TestCase):
             self.assertEqual(client.post("/api/engine/paper/control/launch").status_code,403)
             popen.assert_not_called()
 
+    def test_real_loopback_bridge_roundtrip(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from threading import Thread
+        from http.server import ThreadingHTTPServer
+        from unittest.mock import patch
+        from paper_console import Console,handler
+        with TemporaryDirectory() as root:
+            path=Path(root)
+            config=json.loads((Path(__file__).resolve().parents[1]/"paper_config.example.json").read_text())
+            config["specifications_verified"]=True
+            (path/"config.json").write_text(json.dumps(config))
+            console=Console(path/"config.json",path/"state")
+            console.bridge_token="x"*40
+            with ThreadingHTTPServer(("127.0.0.1",0),handler(console)) as server:
+                thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                client=TestClient(app,base_url="http://127.0.0.1:8080")
+                headers={"Origin":"http://127.0.0.1:8080","X-Paper-Control":"1"}
+                endpoint="/api/engine/paper/control"
+                try:
+                    with patch.dict("os.environ",{"OKX_PAPER_BRIDGE_TOKEN":"x"*40,"OKX_PAPER_BRIDGE_PORT":str(server.server_port)}):
+                        self.assertTrue(client.get(endpoint).json()["paused"])
+                        self.assertFalse(client.post(endpoint+"/start",headers=headers).json()["paused"])
+                        self.assertTrue(client.post(endpoint+"/pause",headers=headers).json()["paused"])
+                        self.assertTrue(client.post(endpoint+"/emergency",headers=headers).json()["halted"])
+                        self.assertEqual(client.post(endpoint+"/start",headers=headers).status_code,409)
+                        self.assertTrue(console.runtime.risk.halted)
+                        self.assertFalse(client.get("/api/engine/demo/control").json()["available"])
+                    with patch.dict("os.environ",{"OKX_PAPER_BRIDGE_TOKEN":"y"*40,"OKX_PAPER_BRIDGE_PORT":str(server.server_port)}):
+                        self.assertFalse(client.get(endpoint).json()["available"])
+                finally:
+                    server.shutdown();thread.join()
+            with patch.dict("os.environ",{"OKX_PAPER_BRIDGE_TOKEN":"x"*40,"OKX_PAPER_BRIDGE_PORT":str(server.server_port)}):
+                self.assertFalse(client.get(endpoint).json()["available"])
+                self.assertEqual(client.post(endpoint+"/pause",headers=headers).status_code,503)
+
     def test_no_trade_route(self):
         self.assertEqual(self.client.post("/api/trade").status_code, 404)
 
