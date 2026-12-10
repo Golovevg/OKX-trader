@@ -42,3 +42,31 @@ class AdminTests(unittest.TestCase):
   self.assertEqual(decisions[0]['session'],decisions[1]['session'])
   scanner.audit=[('lost','accepted')]; scanner.audit_sequence=5
   with self.assertRaises(ValueError): self.c.collect()
+
+ def test_emergency_not_blocked_by_archive(self):
+  from threading import Event,Thread
+  from unittest.mock import patch
+  entered=Event(); release=Event(); completed=Event()
+  def blocked(*args):
+   entered.set()
+   if not release.wait(5): raise RuntimeError('timeout')
+  with patch.object(self.a,'record',side_effect=blocked),patch('paper_dashboard.Dashboard.step'):
+   worker=Thread(target=self.c.step,daemon=True); worker.start()
+   try:
+    self.assertTrue(entered.wait(2))
+    def emergency():
+     self.c.action('emergency'); completed.set()
+    control=Thread(target=emergency,daemon=True); control.start()
+    self.assertTrue(completed.wait(2))
+    self.assertTrue(self.c.runtime.risk.halted)
+   finally:
+    release.set(); worker.join(6)
+   self.assertFalse(worker.is_alive())
+ def test_post_cycle_archive_failure_halts(self):
+  from unittest.mock import patch
+  with patch('paper_dashboard.Dashboard.step'),patch.object(self.c,'collect',side_effect=OSError('journal')):
+   self.c.step()
+  self.assertFalse(self.c.db_ok)
+  self.assertTrue(self.c.gate.paused)
+  self.assertTrue(self.c.runtime.risk.halted)
+  self.assertEqual(self.c.error,'OSError')
