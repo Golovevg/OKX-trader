@@ -66,9 +66,11 @@ class MultiRuntime(ContinuousRuntime):
                     # Only skip when both durable copies already agree.
                     if not backup.exists() or backup.read_bytes()!=old:
                         atomic_write(backup,old)
-                    return
+                    return envelope['sha256']
                 atomic_write(backup,old)
-            atomic_write(self.path,canonical(dict(state=s,sha256=hashlib.sha256(canonical(s)).hexdigest())))
+            digest=hashlib.sha256(canonical(s)).hexdigest()
+            atomic_write(self.path,canonical(dict(state=s,sha256=digest)))
+            return digest
         except Exception:
             self.sim.halt(); self.risk.halted=True; raise
     def account(self):
