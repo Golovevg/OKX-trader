@@ -61,3 +61,14 @@ class RouterTests(unittest.TestCase):
         changed[0][5]=1
         with self.assertRaisesRegex(ValueError,'closed candle revised'):
             s.scan({('BTC',1000):changed},{'BTC':self.q},1000)
+
+    def test_history_capacity_fails_without_reseeding(self):
+        from dataclasses import replace
+        s=Scanner(self.rt,[Rule('BTC','momentum',1000)])
+        s.MAX_HISTORY_ROWS=61
+        s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+        incoming=[list(x) for x in self.rows[1:]]
+        incoming[-1][8]='1'
+        with self.assertRaisesRegex(ValueError,'history capacity exceeded'):
+            s.scan({('BTC',1000):incoming},{'BTC':replace(self.q,timestamp=2000)},2000)
+        self.assertEqual(len(s.history_cache[('BTC',1000)]),61)
