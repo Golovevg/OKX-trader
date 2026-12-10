@@ -32,7 +32,8 @@ def snapshot(directory=None, now_ms=None):
     result={"mode":"offline_paper","state":"unknown","timestamp":None,"age_seconds":None,
             "account":None,"positions":None,"audit":None,"fills":None,"equity_history":None,
             "halted":None,"paused":None,"error_present":None,"order_commands":False,
-            "checkpoint_state":"unknown","snapshot_consistency":"unverified"}
+            "checkpoint_state":"unknown","snapshot_consistency":"unverified","checkpoint_match":None}
+    report_checkpoint=None
     try:
         r=read_json(root/"report.json")
         coherent=False
@@ -41,6 +42,9 @@ def snapshot(directory=None, now_ms=None):
             raw=json.dumps({k:v for k,v in r.items() if k!="snapshot_sha256"},sort_keys=True,separators=(",",":"),allow_nan=False).encode()
             if type(r["snapshot_version"]) is not int or r["snapshot_version"]!=1 or hashlib.sha256(raw).hexdigest()!=digest: raise ValueError("invalid observation checksum")
             coherent=True
+            report_checkpoint=r.get('checkpoint_sha256')
+            if report_checkpoint is not None and (not isinstance(report_checkpoint,str) or len(report_checkpoint)!=64 or any(ch not in '0123456789abcdef' for ch in report_checkpoint)):
+                raise ValueError('invalid checkpoint reference')
         t=r["timestamp"]
         if r["mode"]!="offline_paper" or type(t) is not int or t<0 or t>now_ms:
             raise ValueError("invalid report identity or timestamp")
@@ -65,7 +69,8 @@ def snapshot(directory=None, now_ms=None):
     except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError,IndexError):
         result["state"]="invalid"
     try:
-        s=verified(read_json(root/"state.json"))
+        checkpoint=read_json(root/"state.json")
+        s=verified(checkpoint)
         sim=verified(json.loads(s["sim"]))
         orders={x["id"]:x for x in sim["orders"]}
         fills=[]
@@ -76,6 +81,9 @@ def snapshot(directory=None, now_ms=None):
                           "price":number(f["price"]),"fee":number(f["fee"]),
                           "timestamp_ms":f["timestamp_ms"]})
         result.update(checkpoint_state="checksum_ok")
+        if result["state"] in ("fresh","stale") and report_checkpoint is not None:
+            result["checkpoint_match"]=report_checkpoint==checkpoint["sha256"]
+            if not result["checkpoint_match"]: result["snapshot_consistency"]="checkpoint_mismatch"
         # Never combine a current report with independently changing fills.
         if result["state"]=="unknown": result["fills"]=fills
     except FileNotFoundError: pass
