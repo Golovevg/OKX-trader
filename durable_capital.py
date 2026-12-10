@@ -26,6 +26,7 @@ class DurableCapital:
         with self.transaction() as c:
             c.execute("CREATE TABLE IF NOT EXISTS capital_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), policy TEXT, limits TEXT NOT NULL, halted INTEGER NOT NULL)")
             c.execute("CREATE TABLE IF NOT EXISTS capital_reservations (id TEXT PRIMARY KEY, market TEXT NOT NULL, exposure TEXT NOT NULL, lots TEXT NOT NULL, state TEXT NOT NULL)")
+            c.execute("CREATE INDEX IF NOT EXISTS capital_held_idx ON capital_reservations(id) WHERE state='held'")
             c.execute("INSERT OR IGNORE INTO capital_state(singleton,policy,limits,halted) VALUES (1,NULL,?,1)",(encode(asdict(limits)),))
             if c.execute("SELECT limits FROM capital_state WHERE singleton=1").fetchone()[0]!=encode(asdict(limits)):raise ValueError("Persisted risk limits differ")
             columns={r[1] for r in c.execute("PRAGMA table_info(capital_state)")}
@@ -93,13 +94,16 @@ class DurableCapital:
             if expected_policy is not None and policy!=encode({"weights":dict(expected_policy.weights),"reserve":expected_policy.reserve}):return Decision(False,"policy_changed")
             co=Coordinator(self.limits)
             p=json.loads(policy);co.configure(CapitalPolicy({Market(k):D(v) for k,v in p["weights"].items()},D(p["reserve"])),approved=True)
-            for ident,market,raw,lots,state in c.execute("SELECT id,market,exposure,lots,state FROM capital_reservations"):
-                co.risk.seen.add(ident)
-                if state=="held":
-                    e=json.loads(raw)
-                    co.risk.pending[ident]=Exposure(ident,e["instrument"],e["group"],D(e["risk"]),D(e["notional"]),D(e["margin"]))
-                    co.markets[ident]=Market(market)
             if c.execute("SELECT 1 FROM intents WHERE id=?",(intent.id,)).fetchone():return Decision(False,"duplicate_intent")
+            # Preserve the old seen-set behavior even for a historical reservation
+            # without a corresponding intent. No historical payload needs loading.
+            if c.execute("SELECT 1 FROM capital_reservations WHERE id=?",(intent.id,)).fetchone():
+                co.risk.seen.add(intent.id)
+            for ident,market,raw in c.execute("SELECT id,market,exposure FROM capital_reservations WHERE state='held' ORDER BY id"):
+                co.risk.seen.add(ident)
+                e=json.loads(raw)
+                co.risk.pending[ident]=Exposure(ident,e["instrument"],e["group"],D(e["risk"]),D(e["notional"]),D(e["margin"]))
+                co.markets[ident]=Market(market)
             d=co.reserve(intent,snapshot,now)
             if co.risk.halted:c.execute("UPDATE capital_state SET halted=1 WHERE singleton=1")
             if not d.accepted:return d
