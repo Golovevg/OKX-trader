@@ -21,19 +21,30 @@ class MultiRuntime(ContinuousRuntime):
                     events=s.get('cash_events',{})
                     if not isinstance(events,dict) or any(not D(v['amount']).is_finite() for v in events.values()): raise ValueError('cash events')
                     self.cash_events=events
-                    self.sim=sim; self.ledger=ledger; self.meta=meta; self.marks=marks; self.peak=peak; self.recovered=True; self.risk.halted=True; break
+                    self.sim=sim; self.ledger=ledger; self.meta=meta; self.marks=marks; self.peak=peak; self.recovered=True; self.risk.halted=True
+                    # Only a verified primary checkpoint explicitly sealed at a flat,
+                    # paused, non-halted shutdown can resume without manual recovery.
+                    if p==self.path and s.get('clean_shutdown') is True and not meta and not marks and not any(v.quantity for v in ledger.positions.values()) and all(o.status in ('filled','cancelled') for o in sim.orders.values()) and peak.is_finite() and peak>=capital and self.account()['equity']>0:
+                        self.sim.halted=False; self.risk.halted=False; self.recovered=False
+                    break
                 except (OSError,ValueError,KeyError,TypeError,ArithmeticError): continue
             else: raise ValueError('no valid checkpoint')
             # Repair primary without replacing the last valid backup.
             if p==backup: atomic_write(self.path,backup.read_bytes())
         else: self.persist()
+        # Consume the clean seal before allowing any activity. A crash on this
+        # session must not be mistaken for another orderly shutdown.
+        if self.path.exists() and not self.recovered and not self.risk.halted:
+            self.persist()
     @staticmethod
     def read(path):
         e=json.loads(path.read_bytes()); s=e['state']
         if s['version']!=1 or hashlib.sha256(canonical(s)).hexdigest()!=e['sha256']: raise ValueError('checksum')
         return s
-    def persist(self):
-        s=dict(version=1,cash_events=self.cash_events,capital=str(self.ledger.capital),sim=encode(self.sim).decode(),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
+    def persist(self,*,clean_shutdown=False):
+        if clean_shutdown and (self.store.status().get('paused') is not True or self.risk.halted or self.sim.halted or self.meta or self.marks or self.risk.pending or any(p.quantity for p in self.ledger.positions.values()) or any(o.status not in ('filled','cancelled') for o in self.sim.orders.values())):
+            raise ValueError('clean shutdown requires paused flat healthy engine')
+        s=dict(version=1,clean_shutdown=clean_shutdown,cash_events=self.cash_events,capital=str(self.ledger.capital),sim=encode(self.sim).decode(),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
         try:
             if self.path.exists():
                 self.read(self.path); atomic_write(self.path.with_name(self.path.name+'.bak'),self.path.read_bytes())
