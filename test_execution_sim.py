@@ -27,3 +27,24 @@ class ExecutionTests(unittest.TestCase):
         self.tick(110)
         with self.assertRaises(ValueError): self.tick(110)
         with self.assertRaises(ValueError): self.s.submit(self.order('b'))
+
+    def test_book_weighted_partial_and_limit(self):
+        self.s.submit(Order('a','BTC',1,D(4),100,D(101)))
+        f=self.s.tick_book('BTC',110,[(D(99),D(10))],[(D(100),D(1)),(D(101),D(1)),(D(102),D(9))])
+        self.assertEqual(len(f),1)
+        self.assertEqual(f[0].quantity,D(2))
+        self.assertEqual(f[0].price,D('100.5'))
+        self.assertEqual(self.s.orders['a'].status,'partial')
+        self.assertEqual(f[0].fee,D(2)*D('100.5')*self.s.fee)
+        from recovery import decode,encode
+        self.assertEqual(decode(encode(self.s)).fills,self.s.fills)
+    def test_book_side_budgets_and_shared_depth(self):
+        for ident,side in [('a',1),('b',1),('c',-1)]:
+            self.s.submit(Order(ident,'BTC',side,D(2),100))
+        f=self.s.tick_book('BTC',110,[(D(99),D(2))],[(D(100),D(1)),(D(101),D(2))])
+        self.assertEqual([(x.order_id,x.quantity) for x in f],[('a',D(2)),('b',D(1)),('c',D(2))])
+    def test_invalid_depth_does_not_consume_timestamp(self):
+        for asks in ([(D(101),D(1)),(D(100),D(1))],[(D(100),D(0))],[(D(98),D(1))]):
+            with self.assertRaises(ValueError):
+                self.s.tick_book('BTC',110,[(D(99),D(1))],asks)
+        self.assertNotIn('BTC',self.s.last)
