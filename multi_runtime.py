@@ -3,6 +3,8 @@ from continuous_runtime import *
 from risk_engine import Exposure, Limits
 from financial_model import funding
 from recovery import checksummed
+from runtime_history import History, row, preview
+import sqlite3
 
 class MultiRuntime(ContinuousRuntime):
     def __init__(self,path,store,capital,max_positions=10,*,limits=Limits()):
@@ -10,6 +12,7 @@ class MultiRuntime(ContinuousRuntime):
         self.path=Path(path); self.store=store; self.lock=RLock(); self.max_positions=max_positions
         self.risk=RiskEngine(limits); self.sim=ExecutionSimulator(); self.ledger=Ledger(capital)
         self.cash_events={}; self.meta={}; self.marks={}; self.peak=capital; self.recovered=False
+        self.history=History(self.path); self._history_head=None; self._saved_fills=0; self._saved_orders=0
         backup=self.path.with_name(self.path.name+'.bak')
         if self.path.exists() or backup.exists():
             for p in (self.path,backup):
@@ -24,13 +27,18 @@ class MultiRuntime(ContinuousRuntime):
                     events=s.get('cash_events',{})
                     if not isinstance(events,dict) or any(not D(v['amount']).is_finite() for v in events.values()): raise ValueError('cash events')
                     self.cash_events=events
+                    if s['version']==2 and s['history_preview']!=preview(sim): raise ValueError('history preview mismatch')
                     self.sim=sim; self.ledger=ledger; self.meta=meta; self.marks=marks; self.peak=peak; self.recovered=True; self.risk.halted=True
+                    if s['version']==2:
+                        self._history_head=s['history_head']; self._saved_fills=len(sim.fills); self._saved_orders=len(sim.orders)
+                        # Recovery cancels any previously active order; record those changes.
+                        sim.changed_orders={o['id'] for o in json.loads(s['sim'])['state']['orders'] if o['status'] in ('open','partial')}
                     # Only a verified primary checkpoint explicitly sealed at a flat,
                     # paused, non-halted shutdown can resume without manual recovery.
                     if p==self.path and s.get('clean_shutdown') is True and not meta and not marks and not any(v.quantity for v in ledger.positions.values()) and all(o.status in ('filled','cancelled') for o in sim.orders.values()) and self.store.status().get('paused') is True and s.get('risk_limits')==self.limit_identity() and self.healthy_account():
                         self.sim.halted=False; self.risk.halted=False; self.recovered=False
                     break
-                except (OSError,ValueError,KeyError,TypeError,ArithmeticError): continue
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,sqlite3.Error): continue
             else: raise ValueError('no valid checkpoint')
             # Repair primary without replacing the last valid backup.
             if p==backup: atomic_write(self.path,backup.read_bytes())
@@ -50,30 +58,42 @@ class MultiRuntime(ContinuousRuntime):
     @staticmethod
     def read(path):
         e=json.loads(path.read_bytes()); s=e['state']
-        if s['version']!=1 or hashlib.sha256(canonical(s)).hexdigest()!=e['sha256']: raise ValueError('checksum')
+        if s['version'] not in (1,2) or hashlib.sha256(canonical(s)).hexdigest()!=e['sha256']: raise ValueError('checksum')
+        if s['version']==2:
+            settings=s['sim_settings']
+            if set(settings)!={'fee','latency','last'}: raise ValueError('invalid simulator settings')
+            s=dict(s,sim=History(path).load(s['history_head'],settings))
         return s
     def persist(self,*,clean_shutdown=False):
         if clean_shutdown and (self.store.status().get('paused') is not True or self.risk.halted or self.sim.halted or self.meta or self.marks or self.risk.pending or any(p.quantity for p in self.ledger.positions.values()) or any(o.status not in ('filled','cancelled') for o in self.sim.orders.values()) or not self.healthy_account()):
             raise ValueError('clean shutdown requires paused flat healthy engine')
-        s=dict(version=1,clean_shutdown=clean_shutdown,risk_limits=self.limit_identity(),cash_events=self.cash_events,capital=str(self.ledger.capital),sim=encode(self.sim).decode(),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
         try:
+            if len(self.sim.fills)<self._saved_fills or len(self.sim.orders)<self._saved_orders: raise ValueError('simulator history truncated')
+            dirty=self.sim.changed_orders
+            if len(self.sim.orders)-self._saved_orders>len(dirty): raise ValueError('untracked orders')
+            head=self.history.append(self._history_head,[row(self.sim.orders[k]) for k in sorted(dirty)],[row(f) for f in self.sim.fills[self._saved_fills:]])
+            s=dict(version=2,clean_shutdown=clean_shutdown,risk_limits=self.limit_identity(),cash_events=self.cash_events,capital=str(self.ledger.capital),history_head=head,history_preview=preview(self.sim),sim_settings=dict(fee=str(self.sim.fee),latency=self.sim.latency,last=self.sim.last),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
             if self.path.exists():
                 old=self.path.read_bytes()
                 envelope=json.loads(old); previous=envelope['state']
-                if previous['version']!=1 or hashlib.sha256(canonical(previous)).hexdigest()!=envelope['sha256']: raise ValueError('checksum')
+                if previous['version'] not in (1,2) or hashlib.sha256(canonical(previous)).hexdigest()!=envelope['sha256']: raise ValueError('checksum')
                 backup=self.path.with_name(self.path.name+'.bak')
                 if previous==s:
                     # An explicit repeat persist must refresh a lagging backup.
                     # Only skip when both durable copies already agree.
                     if not backup.exists() or backup.read_bytes()!=old:
                         atomic_write(backup,old)
+                    self._history_committed(head)
                     return envelope['sha256']
                 atomic_write(backup,old)
             data,digest=checksummed(s)
             atomic_write(self.path,data)
+            self._history_committed(head)
             return digest
         except Exception:
             self.sim.halt(); self.risk.halted=True; raise
+    def _history_committed(self,head):
+        self._history_head=head; self._saved_fills=len(self.sim.fills); self._saved_orders=len(self.sim.orders); self.sim.changed_orders.clear()
     def account(self):
         a=self.ledger.account(self.marks,{k:D(v['leverage']) for k,v in self.meta.items()})
         cash=sum((D(v['amount']) for v in self.cash_events.values()),D(0))

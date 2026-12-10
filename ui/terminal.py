@@ -3,6 +3,8 @@ import os
 import json
 import hashlib
 import time
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from decimal import Decimal
 from math import isfinite
@@ -13,10 +15,10 @@ def read_json(path, limit=32*1024*1024):
     if len(raw)>limit: raise ValueError("snapshot too large")
     return json.loads(raw, parse_constant=lambda x: (_ for _ in ()).throw(ValueError("nonfinite JSON")))
 
-def verified(envelope):
+def verified(envelope,versions=(1,)):
     s=envelope["state"]
     raw=json.dumps(s,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
-    if s["version"]!=1 or hashlib.sha256(raw).hexdigest()!=envelope["sha256"]:
+    if s["version"] not in versions or hashlib.sha256(raw).hexdigest()!=envelope["sha256"]:
         raise ValueError("invalid checksum")
     return s
 
@@ -70,24 +72,36 @@ def snapshot(directory=None, now_ms=None):
         result["state"]="invalid"
     try:
         checkpoint=read_json(root/"state.json")
-        s=verified(checkpoint)
-        sim=verified(json.loads(s["sim"]))
-        orders={x["id"]:x for x in sim["orders"]}
+        s=verified(checkpoint,(1,2))
         fills=[]
-        for f in sim["fills"][-100:]:
-            o=orders[f["order_id"]]
-            fills.append({"order_id":f["order_id"],"instrument":o["instrument"],
-                          "side":o["side"],"quantity":number(f["quantity"]),
+        if s["version"]==2:
+            head=s["history_head"]
+            # Verify the referenced head cheaply. Full ancestry and replay are
+            # validated by the engine at restore, never on every UI poll.
+            if head is not None:
+                db=root/"state.json.history.sqlite"
+                with closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True,timeout=0.25)) as c:
+                    row=c.execute("SELECT payload FROM segments WHERE digest=?",(head,)).fetchone()
+                    if row is None or hashlib.sha256(row[0]).hexdigest()!=head: raise ValueError("invalid history head")
+            recent=s["history_preview"]
+            if not isinstance(recent,list) or len(recent)>100 or (head is None and recent): raise ValueError("invalid history preview")
+        else:
+            sim=verified(json.loads(s["sim"]))
+            orders={x["id"]:x for x in sim["orders"]}
+            recent=[dict(**f,instrument=orders[f["order_id"]]["instrument"],side=orders[f["order_id"]]["side"]) for f in sim["fills"][-100:]]
+        for f in recent:
+            fills.append({"order_id":f["order_id"],"instrument":f["instrument"],
+                          "side":f["side"],"quantity":number(f["quantity"]),
                           "price":number(f["price"]),"fee":number(f["fee"]),
                           "timestamp_ms":f["timestamp_ms"]})
-        result.update(checkpoint_state="checksum_ok")
+        result.update(checkpoint_state="checksum_ok",checkpoint_format=s["version"])
         if result["state"] in ("fresh","stale") and report_checkpoint is not None:
             result["checkpoint_match"]=report_checkpoint==checkpoint["sha256"]
             if not result["checkpoint_match"]: result["snapshot_consistency"]="checkpoint_mismatch"
         # Never combine a current report with independently changing fills.
         if result["state"]=="unknown": result["fills"]=fills
     except FileNotFoundError: pass
-    except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError,IndexError):
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError,IndexError,sqlite3.Error):
         result["checkpoint_state"]="invalid"
     try:
         h=read_json(root/"equity_history.json")

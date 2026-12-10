@@ -65,7 +65,7 @@ class MultiTests(unittest.TestCase):
             self.r.persist()
             write.assert_not_called()
         self.r.tick('BTC',1,D(99),D(100),D(100))
-        self.assertEqual(MultiRuntime.read(self.p)['version'],1)
+        self.assertEqual(MultiRuntime.read(self.p)['version'],2)
         self.p.write_bytes(b'broken')
         with self.assertRaises((ValueError,KeyError)):
             self.r.persist()
@@ -104,3 +104,54 @@ class MultiTests(unittest.TestCase):
         restored=MultiRuntime(self.p,self.store,D(10000))
         self.assertTrue(restored.risk.halted)
         self.assertFalse(restored.ready())
+
+    def test_checkpoint_history_grows_without_growing_snapshot(self):
+        import json
+        from execution_sim import Order
+        r=self.r
+        def roundtrips(start,end):
+            for i in range(start,end):
+                t=i*4
+                for oid,side,ts in [(f'in:{i}',1,t),(f'out:{i}',-1,t+2)]:
+                    r.sim.submit(Order(oid,'BTC',side,D(1),ts))
+                    for f in r.sim.tick('BTC',ts+1,D(99),D(100),D(1)):
+                        r.ledger.apply(r.sim.orders[f.order_id],f)
+                r.persist()
+        roundtrips(0,60); initial=self.p.stat().st_size
+        roundtrips(60,160)
+        self.assertLess(self.p.stat().st_size,initial*1.1)
+        self.assertNotIn('sim',json.loads(self.p.read_bytes())['state'])
+        recovered=MultiRuntime(self.p,self.store,D(10000))
+        self.assertEqual(recovered.sim.fills,r.sim.fills)
+        self.assertEqual(recovered.sim.orders,r.sim.orders)
+        self.assertEqual(recovered.account(),r.account())
+        self.assertTrue(recovered.risk.halted)
+
+    def test_legacy_checkpoint_migrates_without_losing_history(self):
+        from recovery import checksummed, atomic_write
+        import json
+        self.enter()
+        state=MultiRuntime.read(self.p)
+        legacy={k:v for k,v in state.items() if k not in ('history_head','history_preview','sim_settings')}
+        legacy['version']=1
+        atomic_write(self.p,checksummed(legacy)[0])
+        old=MultiRuntime(self.p,self.store,D(10000))
+        self.assertEqual(old.sim.fills,self.r.sim.fills)
+        self.assertTrue(old.risk.halted)
+        old.persist()
+        self.assertEqual(json.loads(self.p.read_bytes())['state']['version'],2)
+        again=MultiRuntime(self.p,self.store,D(10000))
+        self.assertEqual(again.sim.fills,self.r.sim.fills)
+
+    def test_history_head_corruption_recovers_previous_checkpoint(self):
+        import json,sqlite3
+        self.enter()
+        self.r.tick('BTC',2,D(99),D(100),D(100))
+        self.r.apply_signal('BTC',-1,2)
+        head=json.loads(self.p.read_bytes())['state']['history_head']
+        with sqlite3.connect(self.r.history.path) as conn:
+            conn.execute("UPDATE segments SET payload=? WHERE digest=?",(b'bad',head))
+        restored=MultiRuntime(self.p,self.store,D(10000))
+        self.assertTrue(restored.risk.halted)
+        self.assertEqual(restored.ledger.positions,self.r.ledger.positions)
+        self.assertNotIn('exit:BTC',restored.sim.orders)
