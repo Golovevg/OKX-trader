@@ -14,3 +14,26 @@ class ConsoleTests(unittest.TestCase):
   self.c['mode']='live'; self.f.write_text(json.dumps(self.c)); self.assertRaises(ValueError,load,self.f)
  def test_http(self):
   s=ThreadingHTTPServer(('127.0.0.1',0),handler(self.r)); t=Thread(target=s.serve_forever,daemon=True); t.start(); self.addCleanup(s.server_close); self.addCleanup(s.shutdown); u=f'http://127.0.0.1:{s.server_port}/'; self.assertIn(b'simulation only',urlopen(u).read()); self.assertRaises(HTTPError,urlopen,Request(u,data=b'token=wrong&action=start')); self.assertTrue(self.r.gate.paused)
+
+ def test_snapshot_is_detached(self):
+  self.r.report={'audit':[['id','accepted']]}
+  s=self.r.snapshot()
+  s['report']['audit'][0][1]='changed'
+  s['config']['capital']='999'
+  self.assertEqual(self.r.report['audit'][0][1],'accepted')
+  self.assertEqual(self.r.config['capital'],'100')
+ def test_control_invalidates_previous_report(self):
+  self.r.report={'halted':False}
+  self.r.action('emergency')
+  s=self.r.snapshot()
+  self.assertTrue(s['halted'])
+  self.assertIsNone(s['report'])
+ def test_failed_cycle_invalidates_report(self):
+  from unittest.mock import patch
+  self.r.report={'halted':False}
+  with patch.object(self.r.cycle,'step',side_effect=RuntimeError('test')):
+   self.r.step()
+  s=self.r.snapshot()
+  self.assertTrue(s['halted'])
+  self.assertIsNone(s['report'])
+  self.assertEqual(s['error'],'RuntimeError')
