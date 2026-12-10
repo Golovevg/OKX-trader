@@ -70,3 +70,28 @@ class AdminTests(unittest.TestCase):
   self.assertTrue(self.c.gate.paused)
   self.assertTrue(self.c.runtime.risk.halted)
   self.assertEqual(self.c.error,'OSError')
+
+ def test_failed_journal_write_does_not_advance_cursor_or_memory(self):
+  from unittest.mock import patch
+  scanner=self.c.cycle.scanner
+  scanner.audit=[('first','accepted')]; scanner.audit_sequence=1
+  with patch('paper_admin.atomic_write',side_effect=OSError('disk')):
+   with self.assertRaises(OSError): self.c.collect()
+  self.assertEqual(self.c.pending,[])
+  self.assertEqual(self.c.audit_seen,0)
+  self.assertEqual(self.c.fill_offset,0)
+  self.c.collect(); self.c.flush()
+  self.assertEqual(len([p for k,p in self.a.events if k=='decision']),1)
+ def test_failed_archive_retains_durable_pending_for_retry(self):
+  from unittest.mock import patch
+  scanner=self.c.cycle.scanner
+  scanner.audit=[('first','accepted')]; scanner.audit_sequence=1
+  self.c.collect()
+  saved=self.c.journal.read_bytes()
+  with patch.object(self.a,'record',side_effect=OSError('database')):
+   with self.assertRaises(OSError): self.c.flush()
+  self.assertEqual(self.c.journal.read_bytes(),saved)
+  self.assertEqual(len(self.c.pending),1)
+  self.c.flush()
+  self.assertEqual(json.loads(self.c.journal.read_text()),[])
+  self.assertEqual(len([p for k,p in self.a.events if k=='decision']),1)
