@@ -82,13 +82,12 @@ def admin_handler(console):
             try:
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=131072: raise ValueError('length')
+                self.connection.settimeout(5)
                 d=parse_qs(self.rfile.read(n).decode(),strict_parsing=True)
                 if not secrets.compare_digest(d['token'][0],console.token): return self.send(403,'Forbidden')
-                with console.lock:
-                    if not console.db_ok: raise ValueError('archive unavailable')
-                    if d['action']==['apply']: key=console.manager.apply(json.loads(d['config'][0]))
-                    elif d['action']==['rollback']: key=console.manager.rollback(d['version'][0])
-                    else: raise ValueError('action')
+                if d['action']==['apply']: key=console.manager.apply(json.loads(d['config'][0]))
+                elif d['action']==['rollback']: key=console.manager.rollback(d['version'][0])
+                else: raise ValueError('action')
                 self.send(200,'Previous version: '+html.escape(key)+' <a href="/settings">Settings</a>')
             except Exception: self.send(400,'Configuration rejected')
     return Handler
