@@ -24,7 +24,7 @@ def collect(client,*,monotonic=time.monotonic):
     start=monotonic();issues=[];data={}
     def read(name,fn):
         try:data[name]=fn()
-        except (ValueError,TypeError,KeyError,ArithmeticError,OSError) as exc:
+        except (ValueError,TypeError,KeyError,ArithmeticError,OSError,RuntimeError) as exc:
             data[name]=None;issues.append(name+":"+type(exc).__name__)
     read("config",lambda:client.request("/api/v5/account/config"))
     read("balances",lambda:client.request("/api/v5/account/balance"))
@@ -44,9 +44,11 @@ def collect(client,*,monotonic=time.monotonic):
             raw=r.get("liab")
             debts[c]=None if raw in (None,"") else str(decimal(raw))
             if debts[c] is None:issues.append("liability_unknown:"+c)
+        seen=set()
         for p in data["positions"]:
             decimal(p["pos"])
-            if not p.get("posId") or not p.get("instId"):raise ValueError("Position identity missing")
+            if not p.get("posId") or not p.get("instId") or p["posId"] in seen:raise ValueError("Position identity missing or duplicated")
+            seen.add(p["posId"])
     except (ValueError,TypeError,KeyError,ArithmeticError):issues.append("account_fields_incomplete")
     duration=monotonic()-start
     if not 0<=duration<=30:issues.append("snapshot_collection_stale")

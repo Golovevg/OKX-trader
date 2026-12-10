@@ -3,7 +3,8 @@ from decimal import Decimal as D
 from account_snapshot import collect,decimal
 from order_lifecycle import ACTIVE
 
-def reconcile_account(client,orders,fills):
+def reconcile_account(client,orders,fills,*,session=None):
+    cursor=session.cursor() if session is not None else None
     snap=collect(client);issues=list(snap["issues"]);data=snap["data"]
     config=data.get("config")
     if not config or len(config)!=1 or config[0].get("uid")!=fills.account:
@@ -29,7 +30,16 @@ def reconcile_account(client,orders,fills):
         pending={p["ordId"] for p in data["pending"]}
         if pending!=set(s["ord_id"] for s in states if s["state"] in ACTIVE):issues.append("pending_order_mismatch")
     if any(s["state"] in ("unknown","acknowledged") for s in states):issues.append("unresolved_order")
+    stream_evidence=None
+    if session is not None:
+        try:
+            events=session.evidence_since(cursor)
+            stream_evidence={"event_count":len(events),"channels":sorted({e[1] for e in events})}
+            # A quiet collection interval is necessary for this conservative
+            # read-only observation, never sufficient for reconciliation.
+            if events:issues.append("stream_changed_during_collection")
+        except (ValueError,TypeError,AttributeError):issues.append("stream_evidence_incomplete")
     # Account-wide cash/position reconstruction, historic coverage, protection
     # attribution and WS synchronization are independent mandatory gates.
     issues.extend(("historical_coverage_unverified","position_cash_reconstruction_pending","stream_snapshot_alignment_pending"))
-    return {"issues":sorted(set(issues)),"collection_complete":snap["collection_complete"],"debts":snap["debts"],"position_count":None if data.get("positions") is None else len(data["positions"]),"fill_count":len(fills.entries()),"reconciled":False,"trading_enabled":False}
+    return {"issues":sorted(set(issues)),"collection_complete":snap["collection_complete"],"debts":snap["debts"],"position_count":None if data.get("positions") is None else len(data["positions"]),"fill_count":len(fills.entries()),"stream_evidence":stream_evidence,"reconciled":False,"trading_enabled":False}

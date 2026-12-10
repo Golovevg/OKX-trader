@@ -1,10 +1,14 @@
 """Read-only startup/recovery coordinator. Never automatically resumes."""
 from order_reconciliation import reconcile
+from account_reconciliation import reconcile_account
 
-def recover(supervisor,client,session,protections=(),policy=None):
+def recover(supervisor,client,session,protections=(),policy=None,*,fills=None):
     supervisor.latch("recovery_started")
     try:
         report=reconcile(supervisor.ledger,client)
+        if fills is not None:
+            account=reconcile_account(client,supervisor.ledger,fills,session=session)
+            report={**report,"account":account,"reconciled":False,"issues":sorted(set(report.get("issues",[])+account["issues"]))}
         return supervisor.inspect(session.status(),report,protections,policy)
     except Exception as exc:
         supervisor.latch("recovery_failed:"+type(exc).__name__)

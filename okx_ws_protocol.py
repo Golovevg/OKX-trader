@@ -1,6 +1,9 @@
 """Offline private WebSocket protocol. No network connection or trading."""
 import time
 import json
+from threading import RLock
+from collections import deque
+from copy import deepcopy
 from okx_rest_core import signature
 from okx_credentials import Credentials
 
@@ -11,8 +14,12 @@ class Session:
     def __init__(self,host,ledger,monotonic=time.monotonic):
         if host not in HOSTS:raise ValueError("Explicit demo WebSocket host required")
         self.url="wss://"+host+"/ws/v5/private";self.ledger=ledger;self.clock=monotonic
+        self.lock=RLock();self.generation=0
         self.disconnect()
     def disconnect(self):
+        with self.lock:self._disconnect()
+    def _disconnect(self):
+        self.generation+=1;self.sequence=0;self.events=deque(maxlen=4096)
         self.state="disconnected";self.subscribed=set();self.last=None;self.ping_at=None;self.issues=[]
     def login(self,credentials,epoch_seconds):
         if not isinstance(credentials,Credentials) or type(epoch_seconds) is not int or epoch_seconds<=0:raise ValueError("Invalid login")
@@ -24,6 +31,8 @@ class Session:
         self.state="subscribing";self.last=self.clock()
         return {"op":"subscribe","args":[{"channel":"orders","instType":"ANY"},{"channel":"positions","instType":"ANY"},{"channel":"account"}]}
     def receive(self,message):
+        with self.lock:return self._receive(message)
+    def _receive(self,message):
         if self.state in ("disconnected","fault"):raise ValueError("Session inactive")
         try:
             if message=="pong":
@@ -53,6 +62,10 @@ class Session:
                         ident=known.get(row.get("clOrdId"))
                         if ident is None:raise ValueError("Unknown exchange order")
                         self.ledger.observe(ident,row)
+                for row in p["data"]:
+                    if not isinstance(row,dict):raise ValueError("Invalid stream row")
+                    self.sequence+=1
+                    self.events.append((self.sequence,channel,deepcopy(row)))
             else:raise ValueError("Unknown session event")
             self.last=self.clock()
         except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,OSError) as exc:
@@ -67,5 +80,12 @@ class Session:
             self.state="fault";self.issues.append("handshake_timeout");return None
         if now-self.last>=20:self.ping_at=now;return "ping"
         return None
+    def cursor(self):
+        with self.lock:return (self.generation,self.sequence)
+    def evidence_since(self,cursor):
+        with self.lock:
+            generation,seq=cursor
+            if self.state!='observing_unreconciled' or generation!=self.generation or not 0<=seq<=self.sequence or (self.events and seq<self.events[0][0]-1):raise ValueError('Stream evidence incomplete')
+            return deepcopy([e for e in self.events if e[0]>seq])
     def status(self):
         return {"state":self.state,"channels":sorted(self.subscribed),"issues":list(self.issues),"reconciled":False,"trading_enabled":False}
