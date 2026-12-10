@@ -1,0 +1,2 @@
+# G1 remediation batch 11
+G1-007: explicit market-specific offline order planning, with quantity conversion, lot/tick validation, expiry, long-only cash spot, and exit quantity/direction guards. Margin exits remain subject to debt reconciliation. No exchange request payload generated, no network dispatch. The existing legacy swap request adapter is unchanged. This is partial remediation: plans are not yet integrated with gateway reservations, execution lifecycle, or exchange-specific verified rules. Five synthetic tests. CI pending.
