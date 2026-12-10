@@ -179,3 +179,21 @@ class ConsoleTests(unittest.TestCase):
   self.r.report={'timestamp':1}
   self.r.apply_draft(draft)
   self.assertIsNone(self.r.report)
+
+ def test_flat_guard_includes_active_orders(self):
+  from decimal import Decimal as D
+  from execution_sim import Order
+  self.r.runtime.sim.submit(Order('orphan','BTC',1,D(1),100))
+  self.assertFalse(self.r.control_state()['flat'])
+  with self.assertRaises(ValueError): self.r.request_shutdown()
+  self.r.runtime.sim.cancel('orphan')
+  self.assertTrue(self.r.control_state()['flat'])
+ def test_failed_pause_persistence_blocks_restart(self):
+  from unittest.mock import patch
+  self.r.action('start')
+  with patch.object(self.r.runtime,'persist',side_effect=OSError('disk')):
+   with self.assertRaises(OSError): self.r.action('pause')
+  self.assertTrue(self.r.gate.paused)
+  self.assertTrue(self.r.runtime.risk.halted)
+  self.assertEqual(self.r.error,'OSError')
+  with self.assertRaises(ValueError): self.r.action('start')
