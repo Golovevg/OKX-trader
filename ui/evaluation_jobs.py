@@ -1,0 +1,51 @@
+"""Queue frozen evaluations, separate from validation rankings."""
+import json
+import uuid
+import time
+from contextlib import closing
+from datetime import datetime,timezone
+from research_jobs import db,job_dir,inputs,event
+from evaluation_protocol import freeze,SCENARIOS
+from okx_reference import timestamp
+
+def enqueue_evaluation(ident,kind,scenario):
+    if kind not in ("stress","holdout") or scenario not in SCENARIOS or (kind=="holdout" and scenario!="baseline"):
+        raise ValueError("Invalid evaluation mode")
+    with closing(db()) as c,c:
+        c.execute("CREATE TABLE IF NOT EXISTS evaluation_seals (lock_hash TEXT PRIMARY KEY, job_id TEXT NOT NULL)")
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT experiment_id,status FROM research_jobs WHERE id=?",(ident,)).fetchone()
+        if row is None or row[1]!="completed":raise ValueError("Completed validation required")
+        p=json.loads((job_dir()/ident/"result.json").read_text())
+        lock=freeze(p);f=lock["frozen"]
+        plan=json.loads(c.execute("SELECT payload FROM experiments WHERE id=?",(row[0],)).fetchone()[0])
+        begin=timestamp(f["holdout_start"]) if kind=="holdout" else f["validation_start_ms"]
+        end=timestamp(plan["end_exclusive"]) if kind=="holdout" else f["validation_end_ms"]
+        start=begin-f["warmup"]*300000
+        def iso(t):return datetime.fromtimestamp(t/1000,timezone.utc).isoformat()
+        root=inputs()
+        entries=json.loads((root/"evaluation_inputs.json").read_text())[kind]
+        instruments={}
+        def checked(value):
+            path=(root/value).resolve()
+            if not path.is_relative_to(root) or not path.is_file():raise ValueError("Missing or unsafe evaluation input")
+            return str(path)
+        for name,spec in f["instruments"].items():
+            e=entries[name]
+            item={"spec":spec["spec"],"candles":checked(e["candles"])}
+            if spec["spec"]["market"]=="swap":
+                item.update(funding=checked(e["funding"]),calendar=checked(e["calendar"]))
+            else:item["borrow_per_bar"]=spec["borrow_per_bar"]
+            instruments[name]=item
+        if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running','cancelling')").fetchone()[0]>=140:raise ValueError("Queue capacity reached")
+        new=uuid.uuid4().hex
+        if kind=="holdout":
+            if c.execute("SELECT 1 FROM evaluation_seals WHERE lock_hash=?",(lock["sha256"],)).fetchone():raise ValueError("Holdout already consumed for this lock")
+            c.execute("INSERT INTO evaluation_seals VALUES (?,?)",(lock["sha256"],new))
+        manifest={"mode":"scenario","start":iso(start),"end":iso(end),"holdout_start":f["holdout_start"],"instruments":instruments,"candidates":[f["candidate"]],"settings":{"initial":f["initial"],"warmup":f["warmup"]},"limits":f["limits"],"evaluation":{"kind":kind,"scenario":scenario,"lock":lock,"source_job":ident}}
+        dest=job_dir()/new;dest.mkdir(parents=True,exist_ok=False)
+        (dest/"manifest.json").write_text(json.dumps(manifest,allow_nan=False))
+        now=time.time()
+        c.execute("INSERT INTO research_jobs VALUES (?,?,?,?,?,?,?)",(new,row[0],"queued",now,now,None,None))
+        event(c,new,"queued",kind+" / "+scenario+" / "+ident)
+        return {"id":new,"status":"queued","kind":kind,"lock":lock["sha256"]}

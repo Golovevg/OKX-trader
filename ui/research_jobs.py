@@ -119,9 +119,10 @@ def jobs():
         try:
             m=json.loads((job_dir()/r[0]/"manifest.json").read_text())
             instruments=list(m["instruments"]); risk=str(Decimal(m["limits"]["risk"])*100)
+            evaluation=m.get("evaluation",{}).get("kind")
         except (OSError,ValueError,KeyError,ArithmeticError):
-            instruments=[];risk=None
-        out.append(dict(id=r[0],experiment_id=r[1],status=r[2],created=r[3],updated=r[4],message=r[5],summary=json.loads(r[6]) if r[6] else None,progress=progress.get(r[0]),instruments=instruments,risk_pct=risk))
+            instruments=[];risk=None;evaluation=None
+        out.append(dict(id=r[0],experiment_id=r[1],status=r[2],created=r[3],updated=r[4],message=r[5],summary=json.loads(r[6]) if r[6] else None,progress=progress.get(r[0]),instruments=instruments,risk_pct=risk,evaluation=evaluation))
     return out
 
 def claim():
@@ -146,6 +147,7 @@ def finish(ident,status,message=None,summary=None):
 class Cancelled(Exception):pass
 
 def checkpoint(ident,done,total,stage):
+    (job_dir()/".heartbeat").touch()
     with closing(db()) as c,c:
         c.execute("BEGIN IMMEDIATE")
         row=c.execute("SELECT status FROM research_jobs WHERE id=?",(ident,)).fetchone()
@@ -170,7 +172,10 @@ def retry(ident):
         if row is None or row[1] not in ("failed","interrupted","cancelled"):raise ValueError("Job cannot be retried")
         if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running','cancelling')").fetchone()[0]>=140:raise ValueError("Queue capacity reached")
         new=uuid.uuid4().hex;dest=job_dir()/new;dest.mkdir(parents=True,exist_ok=False)
-        shutil.copyfile(job_dir()/ident/"manifest.json",dest/"manifest.json")
+        original=job_dir()/ident/"manifest.json"
+        if json.loads(original.read_text()).get("evaluation",{}).get("kind")=="holdout":
+            dest.rmdir();raise ValueError("Holdout cannot be retried")
+        shutil.copyfile(original,dest/"manifest.json")
         now=time.time()
         c.execute("INSERT INTO research_jobs VALUES (?,?,?,?,?,?,?)",(new,row[0],"queued",now,now,None,None))
         event(c,new,"queued","Retry of "+ident)
@@ -201,6 +206,11 @@ def run_one():
         stride=max(1,(len(curve)+499)//500)
         sampled=curve[::stride]
         if curve and sampled[-1]!=curve[-1]:sampled.append(curve[-1])
+        if payload["mode"]!="scenario_only":
+            initial=Decimal(payload["manifest"]["settings"]["initial"])
+            summary={"mode":payload["mode"],"scenario":payload["manifest"]["evaluation"]["scenario"],"initial":str(initial),"final":str(r["final"]),"max_dd":str(r["max_dd"]),"sharpe":r["sharpe"],"halted":r["halted"],"profit_factor":str(r["profit_factor"]) if r["profit_factor"] is not None else None,"trade_count":len(r["trades"]),"folds":0,"selected_folds":0,"equity":[[t,str(v)] for t,v in sampled],"warnings":payload["warnings"]}
+            finish(ident,"completed",summary=summary)
+            return True
         summary={"mode":"scenario_only","risk_pct":str(Decimal(payload["manifest"]["limits"]["risk"])*100),"initial":str(r["initial"]),"final":str(r["final"]),
                  "max_dd":str(r["max_dd"]),"sharpe":r["sharpe"],"halted":r["halted"],
                  "candidate_count":len(payload["manifest"]["candidates"]),"folds":len(r["folds"]),"selected_folds":sum(f["selected"] is not None for f in r["folds"]),
@@ -224,6 +234,7 @@ def worker():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         recover()
         while True:
+            (root/".heartbeat").touch()
             if not run_one():time.sleep(2)
 
 if __name__=="__main__":worker()

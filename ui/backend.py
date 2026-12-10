@@ -13,6 +13,9 @@ from monitor import monitor
 from research_jobs import enqueue, jobs, cancel, retry, events
 from result_analysis import comparison
 from portfolio_analysis import analyze
+from evaluation_jobs import enqueue_evaluation
+from operational_reports import export_csv,shortlist
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from typing import Literal
 
@@ -33,7 +36,7 @@ def status():
         "data": {"state": "unknown"},
         "trading_enabled": False,
         "mode": "research",
-        "version": os.getenv("OKX_UI_VERSION", "0.1.13"),
+        "version": os.getenv("OKX_UI_VERSION", "0.1.14"),
     }
 
 @app.get("/api/strategies")
@@ -117,6 +120,23 @@ class OptimizationRequest(BaseModel):
 def optimize_portfolio(p:OptimizationRequest):
     try:return analyze(p.job_ids,p.method,p.cap,p.reserve)
     except (ValueError,KeyError,OSError,ArithmeticError) as exc:raise HTTPException(422,"Invalid or incompatible validation results: "+str(exc)) from exc
+
+class EvaluationRequest(BaseModel):
+    kind:Literal["stress","holdout"]
+    scenario:str="baseline"
+
+@app.post("/api/jobs/{ident}/evaluate",status_code=202)
+def evaluate_job(ident:str,p:EvaluationRequest):
+    try:return enqueue_evaluation(ident,p.kind,p.scenario)
+    except (ValueError,KeyError,OSError,ArithmeticError) as exc:raise HTTPException(422,"Evaluation rejected") from exc
+
+@app.get("/api/results/export.csv")
+def csv_results():
+    return Response(export_csv(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=validation-results.csv"})
+
+@app.get("/api/results/shortlist")
+def validation_shortlist():
+    return shortlist()
 
 DIST = ROOT / "dist"
 if DIST.is_dir():

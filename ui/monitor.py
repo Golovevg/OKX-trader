@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from terminal import snapshot, read_json
 from combinations import connect
+from operational_reports import queue_report
 
 ASSETS=("BTC","ETH","SOL","BNB","XRP","DOT","LINK")
 START=int(datetime(2024,12,9,tzinfo=timezone.utc).timestamp()*1000)
@@ -73,8 +74,9 @@ def registry():
 
 def monitor():
     s=snapshot()
+    q=queue_report()
     return dict(observed_at=int(time.time()*1000),ui="ok",paper_report=s["state"],
                 paper_timestamp=s["timestamp"],paper_halted=s["halted"],paper_error_present=s["error_present"],
                 checkpoint=s["checkpoint_state"],history=history(),registry=registry(),
                 engine="unknown",exchange="unknown",telegram="not_integrated",
-                ai="not_integrated",worker="not_integrated",live_trading=False)
+                ai="not_integrated",worker=q["state"],research_queue=q,live_trading=False)
