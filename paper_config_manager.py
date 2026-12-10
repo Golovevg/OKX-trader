@@ -23,7 +23,7 @@ class ConfigManager:
             cycle=PaperCycle(r,rules,specs,c.cycle.report,get=c.cycle.get,clock=c.cycle.clock)
             cycle.lock=c.lock
             c.cycle.generation+=1
-            cycle.scanner.seen=set(c.cycle.scanner.seen); cycle.scanner.audit=list(c.cycle.scanner.audit)
+            cycle.scanner.seen=set(c.cycle.scanner.seen); cycle.scanner.audit=list(c.cycle.scanner.audit); cycle.scanner.audit_sequence=c.cycle.scanner.audit_sequence
             previous=c.config
             key=hashlib.sha256(canonical(previous)).hexdigest()
             backup=self.path.with_name('config-'+key+'.json')
