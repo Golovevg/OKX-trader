@@ -49,9 +49,9 @@ The separate `paper_admin.py` interface requires a running PostgreSQL instance, 
 
 ## G1 stabilization branch: native UI control
 
-The stabilization branch adds opt-in local paper controls. These are not a production trading release. Bind the native UI to loopback only; do not expose it directly to the network. The Docker UI image is not a native paper process supervisor.
+The stabilization branch adds opt-in local paper controls. These are not a production trading release. Bind the native UI to loopback only, disable trusted proxy headers, and do not expose or reverse-proxy the private control API to the network. The Docker UI image is not a native paper process supervisor.
 
-From the repository root, install the UI requirements, build the UI using its package scripts, and configure both processes with the same locally generated bridge token (at least 32 characters, never committed). The native UI entrypoint is `python -m uvicorn backend:app --app-dir ui --host 127.0.0.1 --port 8080` with the repository root on PYTHONPATH. Operator environment:
+From the repository root, install the UI requirements, build the UI using its package scripts, and configure both processes with the same locally generated bridge token (at least 32 characters, never committed). The native UI entrypoint is `python -m uvicorn backend:app --app-dir ui --host 127.0.0.1 --port 8080 --no-proxy-headers` with the repository root on PYTHONPATH. Operator environment:
 
 - `OKX_PAPER_MANAGED=1` enables managed launch (default disabled).
 - `OKX_PAPER_BRIDGE_TOKEN` authenticates the loopback bridge; `OKX_PAPER_BRIDGE_PORT` defaults to 8765.
