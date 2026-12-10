@@ -1,0 +1,56 @@
+"""Real Chromium -> React -> HTTP -> independent offline worker -> result graph."""
+import os
+from decimal import Decimal
+from playwright.sync_api import sync_playwright,expect
+
+BASE=os.environ.get("OKX_BROWSER_BASE","http://127.0.0.1:8766")
+
+def run():
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(headless=True)
+        page=browser.new_page(viewport={"width":1440,"height":900})
+        page.set_default_timeout(15000)
+        errors=[]
+        page.on("pageerror",lambda e:errors.append(str(e)))
+        page.goto(BASE)
+        expect(page.get_by_text("API доступен",exact=True)).to_be_visible()
+        for name in ("Стратегии","Конструктор","Портфели","Данные","Торговля","Система","Исследования"):
+            page.get_by_role("navigation",name="Разделы").get_by_role("link",name=name,exact=True).click()
+            expect(page.get_by_role("heading",level=1,name=name,exact=True)).to_be_visible()
+        page.get_by_label("Название",exact=True).fill("Browser synthetic")
+        page.get_by_label("Объект",exact=True).select_option("momentum")
+        for a in ("ETH","SOL","BNB","XRP","DOT","LINK"):
+            page.get_by_role("button",name=a,exact=True).click()
+        page.get_by_role("button",name="SWAP",exact=True).click()
+        for f in ("15m","1H","4H","1Dutc"):
+            page.get_by_role("button",name=f,exact=True).click()
+        for risk in ("0.25","1","1.5","2"):
+            page.get_by_role("button",name=risk,exact=True).click()
+        for label,value in (("Начало","2025-01-01"),("Начало валидации","2025-01-03"),("Начало независимого теста","2025-01-04"),("Конец (не включительно)","2025-01-05")):
+            page.get_by_label(label,exact=True).fill(value)
+        with page.expect_response(lambda r:r.url.endswith("/api/experiments") and r.request.method=="POST") as saved:
+            page.get_by_role("button",name="Сохранить эксперимент",exact=True).click()
+        assert saved.value.status==201,saved.value.text()
+        experiment=saved.value.json()["id"]
+        with page.expect_response(lambda r:r.url.endswith("/run") and r.request.method=="POST") as queued:
+            page.get_by_role("button",name="Поставить в очередь Walk-forward",exact=True).click()
+        assert queued.value.status==202,queued.value.text()
+        ident=queued.value.json()["id"]
+        expect(page.get_by_role("img",name="Капитал сценария")).to_be_visible(timeout=90000)
+        response=page.request.get(BASE+"/api/jobs")
+        job=next(j for j in response.json() if j["id"]==ident)
+        assert job["experiment_id"]==experiment and job["status"]=="completed",job
+        assert Decimal(job["summary"]["final"])==100 and Decimal(job["summary"]["max_dd"])==0,job
+        assert job["summary"]["selected_folds"]==0 and job["summary"]["folds"]==1,job
+        assert job["progress"]["done"]==job["progress"]["total"],job
+        page.get_by_role("button",name="Журнал",exact=True).click()
+        expect(page.get_by_text("completed",exact=False).first).to_be_visible()
+        assert page.request.get(BASE+"/api/health").json()["trading_enabled"] is False
+        page.set_viewport_size({"width":390,"height":844})
+        expect(page.get_by_role("heading",level=1,name="Исследования")).to_be_visible()
+        expect(page.get_by_role("img",name="Капитал сценария")).to_be_visible()
+        assert not errors,errors
+        browser.close()
+        print("Browser E2E passed: seven routes, form submission, real worker, result graph, mobile viewport.")
+
+if __name__=="__main__":run()

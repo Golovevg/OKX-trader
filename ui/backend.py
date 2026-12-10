@@ -33,7 +33,7 @@ def status():
         "data": {"state": "unknown"},
         "trading_enabled": False,
         "mode": "research",
-        "version": os.getenv("OKX_UI_VERSION", "0.1.12"),
+        "version": os.getenv("OKX_UI_VERSION", "0.1.13"),
     }
 
 @app.get("/api/strategies")
