@@ -1,0 +1,31 @@
+"""Compare collected account evidence against the local order and fill ledgers."""
+from decimal import Decimal as D
+from account_snapshot import collect,decimal
+from order_lifecycle import ACTIVE
+
+def reconcile_account(client,orders,fills):
+    snap=collect(client);issues=list(snap["issues"]);data=snap["data"]
+    config=data.get("config")
+    if not config or len(config)!=1 or config[0].get("uid")!=fills.account:
+        issues.append("account_identity_unconfirmed")
+    else:
+        if data.get("fills") is not None:
+            try:fills.merge(data["fills"])
+            except (ValueError,KeyError,TypeError,ArithmeticError,OSError):issues.append("fill_ledger_conflict")
+    states=orders.states()
+    known={s["ord_id"]:s for s in states if s["ord_id"]}
+    sums={}
+    for f in fills.entries():
+        oid=f["ordId"]
+        if oid not in known:issues.append("unattributed_fill")
+        sums[oid]=sums.get(oid,D(0))+decimal(f["fillSz"])
+    for oid,s in known.items():
+        if sums.get(oid,D(0))!=decimal(s["filled"]):issues.append("fill_quantity_mismatch")
+    if data.get("pending") is not None:
+        pending={p["ordId"] for p in data["pending"]}
+        if pending!=set(s["ord_id"] for s in states if s["state"] in ACTIVE):issues.append("pending_order_mismatch")
+    if any(s["state"] in ("unknown","acknowledged") for s in states):issues.append("unresolved_order")
+    # Account-wide cash/position reconstruction, historic coverage, protection
+    # attribution and WS synchronization are independent mandatory gates.
+    issues.extend(("historical_coverage_unverified","position_cash_reconstruction_pending","stream_snapshot_alignment_pending"))
+    return {"issues":sorted(set(issues)),"collection_complete":snap["collection_complete"],"debts":snap["debts"],"position_count":None if data.get("positions") is None else len(data["positions"]),"fill_count":len(fills.entries()),"reconciled":False,"trading_enabled":False}
