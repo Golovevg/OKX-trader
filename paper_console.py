@@ -76,6 +76,7 @@ class Console:
         with self.lock:
             if self.stop_requested.is_set() or not self.gate.paused or self.runtime.risk.halted or self.runtime.sim.halted or self.runtime.meta or self.runtime.risk.pending:
                 raise ValueError('paused, flat, reconciled engine required')
+            if self.cycle.poll_lock.locked(): raise ValueError('market polling in progress; retry after cycle')
             if draft.get('mode')!='paper' or type(draft.get('revision')) is not int or draft['revision']<1:
                 raise ValueError('saved paper revision required')
             if self.applied_revision is not None and draft['revision']<=self.applied_revision:
@@ -98,6 +99,7 @@ class Console:
             self.commit_config(config,draft['revision'])
             self.runtime.risk.limits=limits; self.cycle.specs=specs; self.config=config
             self.applied_revision=draft['revision']
+            self.report=None
             self.cycle.generation+=1
             self.publish_control_observation()
             return self.control_state()
@@ -201,11 +203,13 @@ def handler(console):
         def bridge(self,action=None):
             if not self.bridge_authorized(): return self.send(403,'Forbidden')
             try:
+                if action=='apply':
+                    n=int(self.headers.get('Content-Length','0'))
+                    if not 0<n<=8192: raise ValueError('body size')
+                    self.connection.settimeout(5)
+                    draft=json.loads(self.rfile.read(n))
                 with console.lock:
-                    if action=='apply':
-                        n=int(self.headers.get('Content-Length','0'))
-                        if not 0<n<=8192: raise ValueError('body size')
-                        console.apply_draft(json.loads(self.rfile.read(n)))
+                    if action=='apply': console.apply_draft(draft)
                     elif action=='shutdown': console.request_shutdown()
                     elif action is not None: console.action(action)
                     result=console.control_state()
