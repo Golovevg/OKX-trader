@@ -13,6 +13,7 @@ class ConfigManager:
         c=self.console
         with c.lock:
             r=c.runtime
+            if c.cycle.poll_lock.locked(): raise ValueError('market polling in progress; retry after cycle')
             if c.stop_requested.is_set() or r.risk.halted or r.sim.halted or c.applied_revision is not None or not c.gate.paused or r.meta or r.risk.pending or any(p.quantity for p in r.ledger.positions.values()) or any(o.status in ('open','partial') for o in r.sim.orders.values()):
                 raise ValueError('pause and flatten first')
             if candidate['capital']!=c.config['capital'] or candidate['mode']!='offline_paper': raise ValueError('session identity')
