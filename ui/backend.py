@@ -168,6 +168,8 @@ def paper_control(action:Literal["start","pause","emergency","apply","shutdown",
     if action=="apply":
         saved=load_trading_config()
         if not saved["allocation_complete"] or saved["draft"]["mode"]!="paper": raise HTTPException(409,"Complete saved paper configuration required")
+        if request.headers.get("x-config-revision")!=str(saved["draft"]["revision"]):
+            raise HTTPException(409,"Saved revision changed; reload before applying")
         return paper_bridge(action,saved["draft"])
     return paper_bridge(action)
 
