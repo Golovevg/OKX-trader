@@ -33,7 +33,7 @@ class ExecutionSimulator:
 
     def submit(self, order):
         if self.halted: raise RuntimeError('halted')
-        if not order.id or order.id in self.orders or not order.instrument or order.side not in (-1,1) or not positive(order.quantity) or (order.limit is not None and not positive(order.limit)) or type(order.submitted_ms) is not int or order.submitted_ms<0 or order.status!='open' or order.filled!=0:
+        if not order.id or order.id in self.orders or not order.instrument or type(order.side) is not int or order.side not in (-1,1) or not positive(order.quantity) or (order.limit is not None and not positive(order.limit)) or type(order.submitted_ms) is not int or order.submitted_ms<0 or order.status!='open' or order.filled!=0:
             raise ValueError('invalid order')
         if order.submitted_ms < self.last.get(order.instrument,-1): raise ValueError('stale submission')
         self.orders[order.id]=order
@@ -60,6 +60,7 @@ class ExecutionSimulator:
                 raise ValueError('invalid book level')
             if any(side*(b[0]-a[0])<=0 for a,b in zip(levels,levels[1:])):
                 raise ValueError('unordered or duplicate book level')
+        if bids[0][0]>=asks[0][0]: raise ValueError('crossed or locked book')
         return self._execute(instrument,timestamp_ms,bids[0][0],asks[0][0],D(0),{-1:[list(x) for x in bids],1:[list(x) for x in asks]})
 
     def _execute(self,instrument,timestamp_ms,bid,ask,available,book):
