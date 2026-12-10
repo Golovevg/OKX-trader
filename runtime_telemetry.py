@@ -1,5 +1,7 @@
 """Bounded, process-local observations; never a trading or recovery authority."""
 import resource
+import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -26,6 +28,13 @@ def process_metrics():
                     result['write_bytes']=int(line.split()[1])
                     break
         except (OSError,ValueError,IndexError): pass
+    elif sys.platform=='darwin':
+        # macOS ps reports resident size in KiB; no shell or external dependency.
+        try:
+            raw=subprocess.check_output(['/bin/ps','-o','rss=','-p',str(os.getpid())],timeout=1,stderr=subprocess.DEVNULL,text=True)
+            rss=int(raw.strip())
+            if rss>=0: result['rss_bytes']=rss*1024
+        except (OSError,ValueError,subprocess.SubprocessError): pass
     return result
 
 class RuntimeTelemetry:

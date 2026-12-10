@@ -90,3 +90,18 @@ class CycleTests(unittest.TestCase):
         self.assertNotEqual(report['checkpoint_sha256'],json.loads(self.rt.path.read_bytes())['sha256'])
         updated=self.c.write_report(None)
         self.assertEqual(updated['checkpoint_sha256'],json.loads(self.rt.path.read_bytes())['sha256'])
+
+    def test_market_observation_does_not_infer_freshness_from_control_report(self):
+        self.assertEqual(self.c.market_observation()['state'],'unknown')
+        self.c.write_report(None)
+        self.assertEqual(self.c.market_observation()['state'],'unknown')
+        self.c.step()
+        m=self.c.market_observation()
+        self.assertEqual(m['state'],'book_observed')
+        self.assertEqual(m['fresh'],1)
+        self.now+=self.rt.risk.limits.max_age_ms+1
+        self.c.write_report(None)
+        self.assertEqual(self.c.market_observation()['state'],'book_stale')
+        self.c.get=lambda *a: (_ for _ in ()).throw(OSError('offline'))
+        self.c.step()
+        self.assertEqual(self.c.market_observation()['state'],'book_poll_error')

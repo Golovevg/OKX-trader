@@ -90,3 +90,11 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(v['checkpoint_bytes'],1234)
         for changes in ({'checkpoint_samples':4},{'checkpoint_p95_ms':float('nan')},{'checkpoint_bytes':True},{'process':dict(cpu_seconds=-1)},{'process':dict(cpu_seconds=10**1000)}):
             self.assertIsNone(validated_performance({**p,**changes}))
+
+    def test_market_observation_validation_rejects_false_freshness(self):
+        from monitor import validated_market
+        m=dict(state='book_observed',expected=2,observed=2,fresh=2,errors=0,oldest_age_ms=20,max_age_ms=100)
+        self.assertEqual(validated_market(m),m)
+        for changes in ({'fresh':1},{'oldest_age_ms':101},{'errors':1},{'expected':True},{'observed':3}):
+            self.assertIsNone(validated_market({**m,**changes}))
+        self.assertIsNone(validated_market(None))

@@ -40,10 +40,11 @@ def health():
 def status(request:Request):
     bridge,probe=monitor_bridge(request)
     # A running UI is not evidence that an independent worker is healthy.
+    observation=engine_observation(snapshot(),bridge,probe)
     return {
         "ui": {"state": "ok"},
-        "engine": engine_observation(snapshot(),bridge,probe),
-        "exchange": {"state": "unknown"},
+        "engine": observation,
+        "exchange": {"state": observation["market"]["state"] if observation["market"] else "unknown"},
         "data": {"state": "unknown"},
         "trading_enabled": False,
         "mode": "research",

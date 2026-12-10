@@ -29,3 +29,13 @@ class TelemetryTests(unittest.TestCase):
         m=process_metrics()
         self.assertGreater(m['peak_rss_bytes'],0)
         self.assertGreaterEqual(m['cpu_seconds'],0)
+
+    def test_macos_rss_uses_kib_and_timeout_is_unknown(self):
+        import subprocess
+        with patch('runtime_telemetry.sys.platform','darwin'),patch('runtime_telemetry.subprocess.check_output',return_value='  12345\n') as ps:
+            m=process_metrics()
+            self.assertEqual(m['rss_bytes'],12345*1024)
+            self.assertIsNone(m['write_bytes'])
+            self.assertEqual(ps.call_args.kwargs['timeout'],1)
+        with patch('runtime_telemetry.sys.platform','darwin'),patch('runtime_telemetry.subprocess.check_output',side_effect=subprocess.TimeoutExpired('ps',1)):
+            self.assertIsNone(process_metrics()['rss_bytes'])

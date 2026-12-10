@@ -75,7 +75,7 @@ class Console:
                         error_present=self.error is not None,cycle_in_progress=self.cycle_started is not None,
                         cycle_elapsed_ms=None if self.cycle_started is None else int((now-self.cycle_started)*1000),
                         last_cycle_age_ms=None if self.cycle_completed is None else int((now-self.cycle_completed)*1000),
-                        last_cycle_duration_ms=self.cycle_duration_ms,interval_ms=int(self.config['interval']*1000),performance=self.runtime.telemetry.snapshot())
+                        last_cycle_duration_ms=self.cycle_duration_ms,interval_ms=int(self.config['interval']*1000),performance=self.runtime.telemetry.snapshot(),market=self.cycle.market_observation())
     def commit_config(self,config,revision):
         # Single durable configuration authority; base input remains immutable.
         saved=dict(base_config_hash=self.base_config_hash,revision=revision or 0,config=config)

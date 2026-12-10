@@ -19,6 +19,7 @@ class PaperCycle:
         self.report=report; self.get=get; self.clock=clock
         self.rules=tuple(self.scanner.rules)
         self.lock=RLock(); self.poll_lock=Lock(); self.generation=0; self.retired=False
+        self.book_timestamps={}; self.book_errors=set()
         if any(r.interval_ms not in BARS.values() or r.instrument not in specs for r in self.rules):
             raise ValueError('missing specification or unsupported interval')
     def history(self, instrument, interval, required):
@@ -48,6 +49,20 @@ class PaperCycle:
             raise ValueError('invalid or stale history')
         return ordered
 
+    def market_observation(self):
+        with self.lock:
+            now=self.clock(); limit=self.runtime.risk.limits.max_age_ms
+            ages=[now-t for i,t in self.book_timestamps.items() if i in self.specs]
+            fresh=sum(0<=age<=limit for age in ages)
+            errors=len(self.book_errors.intersection(self.specs))
+            expected=len(self.specs)
+            state='book_poll_error' if errors else 'book_stale' if fresh<len(ages) else 'book_observed' if fresh==expected and expected else 'book_partial' if ages else 'unknown'
+            return dict(state=state,expected=expected,observed=len(ages),fresh=fresh,errors=errors,oldest_age_ms=max(ages) if ages and min(ages)>=0 else None,max_age_ms=limit)
+    def book_result(self,instrument,timestamp=None):
+        with self.lock:
+            if timestamp is None: self.book_errors.add(instrument)
+            else:
+                self.book_timestamps[instrument]=timestamp; self.book_errors.discard(instrument)
     def step(self):
         with self.poll_lock:
             return self._step()
@@ -96,8 +111,10 @@ class PaperCycle:
                     quotes[i]=q
                     # Repeated ticker timestamps must not permit fresh entries indefinitely.
                     with self.lock:
+                        self.book_result(i,q.timestamp)
                         if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,D(0),book=book)
-                except Exception as exc: fail(exc)
+                except Exception as exc:
+                    self.book_result(i); fail(exc)
         if not self.runtime.risk.halted and not self.runtime.sim.halted:
             try:
                 keys=sorted({(r.instrument,r.interval_ms) for r in self.rules})
@@ -116,12 +133,18 @@ class PaperCycle:
                     with ThreadPoolExecutor(max_workers=min(8,len(stale))) as pool:
                         pending={pool.submit(fetch,i):i for i in stale}
                         for future in as_completed(pending):
-                            i=pending[future]; q,book=future.result()
-                            if not 0<=self.clock()-q.timestamp<=self.runtime.risk.limits.max_age_ms: raise ValueError('stale refreshed quote')
-                            if q.timestamp<self.runtime.sim.last.get(i,-1): raise ValueError('regressed book timestamp')
-                            quotes[i]=q
-                            with self.lock:
-                                if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,D(0),book=book)
+                            i=pending[future]
+                            try:
+                                q,book=future.result()
+                                if not 0<=self.clock()-q.timestamp<=self.runtime.risk.limits.max_age_ms: raise ValueError('stale refreshed quote')
+                                if q.timestamp<self.runtime.sim.last.get(i,-1): raise ValueError('regressed book timestamp')
+                                quotes[i]=q
+                                with self.lock:
+                                    self.book_result(i,q.timestamp)
+                                    if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,D(0),book=book)
+                            except Exception:
+                                self.book_result(i)
+                                raise
                 now=self.clock()
                 if any(not 0<=now-q.timestamp<=self.runtime.risk.limits.max_age_ms for q in quotes.values()): raise ValueError('stale quote')
                 # A bar boundary may have elapsed during collection; retry next cycle.
