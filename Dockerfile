@@ -4,6 +4,8 @@ LABEL org.opencontainers.image.title="OKX-trader" \
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
 WORKDIR /app
 RUN mkdir -p /work && chown 10001:10001 /work
+COPY requirements-demo.txt /tmp/requirements-demo.txt
+RUN pip install --no-cache-dir -r /tmp/requirements-demo.txt
 COPY --chown=10001:10001 . /app
 USER 10001:10001
 # Offline regression suite; build fails if any test fails.

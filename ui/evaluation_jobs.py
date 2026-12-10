@@ -13,6 +13,7 @@ def enqueue_evaluation(ident,kind,scenario):
         raise ValueError("Invalid evaluation mode")
     with closing(db()) as c,c:
         c.execute("CREATE TABLE IF NOT EXISTS evaluation_seals (lock_hash TEXT PRIMARY KEY, job_id TEXT NOT NULL)")
+        c.execute("CREATE TABLE IF NOT EXISTS holdout_windows (instrument TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, job_id TEXT NOT NULL, PRIMARY KEY(instrument,start_ms,end_ms))")
         c.execute("BEGIN IMMEDIATE")
         row=c.execute("SELECT experiment_id,status FROM research_jobs WHERE id=?",(ident,)).fetchone()
         if row is None or row[1]!="completed":raise ValueError("Completed validation required")
@@ -41,6 +42,19 @@ def enqueue_evaluation(ident,kind,scenario):
         new=uuid.uuid4().hex
         if kind=="holdout":
             if c.execute("SELECT 1 FROM evaluation_seals WHERE lock_hash=?",(lock["sha256"],)).fetchone():raise ValueError("Holdout already consumed for this lock")
+            # Backfill prior seals, fail closed if their evidence is missing.
+            for (old,) in c.execute("SELECT job_id FROM evaluation_seals").fetchall():
+                if c.execute("SELECT 1 FROM holdout_windows WHERE job_id=?",(old,)).fetchone():continue
+                previous=json.loads((job_dir()/old/"manifest.json").read_text())
+                a=timestamp(previous["holdout_start"]);b=timestamp(previous["end"])
+                if previous.get("evaluation",{}).get("kind")!="holdout" or a>=b:raise ValueError("Invalid previous holdout evidence")
+                for name in previous["instruments"]:
+                    c.execute("INSERT OR IGNORE INTO holdout_windows VALUES (?,?,?,?)",(name,a,b,old))
+            for name in instruments:
+                if c.execute("SELECT 1 FROM holdout_windows WHERE instrument=? AND start_ms<? AND end_ms>?",(name,end,begin)).fetchone():
+                    raise ValueError("Overlapping holdout already consumed for instrument")
+            for name in instruments:
+                c.execute("INSERT INTO holdout_windows VALUES (?,?,?,?)",(name,begin,end,new))
             c.execute("INSERT INTO evaluation_seals VALUES (?,?)",(lock["sha256"],new))
         manifest={"mode":"scenario","start":iso(start),"end":iso(end),"holdout_start":f["holdout_start"],"instruments":instruments,"candidates":[f["candidate"]],"settings":{"initial":f["initial"],"warmup":f["warmup"]},"limits":f["limits"],"evaluation":{"kind":kind,"scenario":scenario,"lock":lock,"source_job":ident}}
         freeze_inputs(manifest)

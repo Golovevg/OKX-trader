@@ -25,7 +25,7 @@ def history(root=None):
             stem=root/(inst+"_5m")
             db=Path(str(stem)+".csv.sqlite")
             quality=Path(str(stem)+".quality.json")
-            item=dict(instrument=inst,rows=None,expected=EXPECTED,state="unknown",quality_verified=False)
+            item=dict(instrument=inst,rows=None,expected=EXPECTED,state="unknown",quality_verified=False,complete_reported=False)
             try:
                 # Read committed rows; never use immutable=1 against a live writer.
                 if db.is_file():
@@ -50,7 +50,7 @@ def history(root=None):
                         raise ValueError("quality/checkpoint mismatch")
                     item.update(rows=n,state="reported")
                     if q["complete"] is True and n==EXPECTED and Path(str(stem)+".csv").is_file():
-                        item.update(state="complete_reported",quality_verified=True)
+                        item.update(state="complete_reported",complete_reported=True)
             except sqlite3.OperationalError:
                 item.update(state="unavailable",rows=None,quality_verified=False)
             except (OSError,ValueError,TypeError,KeyError,AttributeError,sqlite3.DatabaseError):
@@ -60,7 +60,7 @@ def history(root=None):
                 observed_rows=sum(x["rows"] or 0 for x in items),
                 known_instruments=sum(x["rows"] is not None for x in items),
                 expected_rows=EXPECTED*len(items),
-                reported_complete=sum(x["quality_verified"] for x in items),
+                reported_complete=sum(x["complete_reported"] for x in items),
                 worker_state="unknown")
 
 def registry():

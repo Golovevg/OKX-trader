@@ -36,7 +36,9 @@ class MonitorTests(unittest.TestCase):
     def test_quality(self):
         Path(str(self.stem)+".quality.json").write_text(json.dumps(dict(instrument="BTC-USDT-SWAP",bar="5m",start=START,end=END,rows=EXPECTED,expected=EXPECTED,missing=0,complete=True)))
         Path(str(self.stem)+".csv").touch()
-        self.assertEqual(history(self.root)["reported_complete"],1)
+        h=history(self.root)
+        self.assertEqual(h["reported_complete"],1)
+        self.assertFalse(h["items"][0]["quality_verified"])
     def test_incomplete_export(self):
         Path(str(self.stem)+".quality.json").write_text(json.dumps(dict(instrument="BTC-USDT-SWAP",bar="5m",start=START,end=END,rows=EXPECTED,expected=EXPECTED,missing=0,complete=True)))
         self.assertEqual(history(self.root)["reported_complete"],0)

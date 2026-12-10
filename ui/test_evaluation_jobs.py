@@ -54,6 +54,14 @@ class EvaluationQueueTests(unittest.TestCase):
             self.assertEqual(j["summary"]["mode"],kind+"_scenario")
             self.assertNotIn("comparison_scope",j["summary"])
         with self.assertRaises(ValueError):enqueue_evaluation(self.source,"holdout","baseline")
+    def test_changed_candidate_cannot_reuse_holdout(self):
+        enqueue_evaluation(self.source,"holdout","baseline")
+        path=job_dir()/self.source/"result.json"
+        payload=json.loads(path.read_text())
+        payload["result"]["final"]="102"
+        path.write_text(json.dumps(payload))
+        with self.assertRaisesRegex(ValueError,"Overlapping holdout"):
+            enqueue_evaluation(self.source,"holdout","baseline")
     def test_wrong_endpoint_before_data(self):
         ident=enqueue_evaluation(self.source,"holdout","baseline")["id"]
         path=job_dir()/ident/"manifest.json";m=json.loads(path.read_text())

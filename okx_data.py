@@ -49,7 +49,9 @@ def collect(inst,bar,start,end,get=public_get):
 def validate(rows,bar,start,end):
     step=BARS[bar]; ts=[]
     for r in rows:
+        if len(r)!=9:raise ValueError("invalid candle schema")
         t=int(r[0]); o,h,l,c=map(Decimal,r[1:5]); volumes=list(map(Decimal,r[5:8]))
+        if not all(v.is_finite() for v in (o,h,l,c,*volumes)):raise ValueError("nonfinite candle")
         if not (start<=t<end and t%step==0 and r[8]=='1' and 0<l<=min(o,c)<=max(o,c)<=h and all(v>=0 for v in volumes)): raise ValueError(f'invalid candle {t}')
         ts.append(t)
     if ts!=sorted(set(ts)): raise ValueError('unordered or duplicate timestamps')
