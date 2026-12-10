@@ -78,3 +78,35 @@ class RouterTests(unittest.TestCase):
         s.scan({('BTC',1000):incoming},{'BTC':replace(self.q,timestamp=2000)},2000)
         self.assertEqual(len(s.history_cache[('BTC','momentum',1000)]),61)
         self.assertEqual(s.states[('BTC','momentum',1000)].count,62)
+
+    def test_checkpoint_restart_matches_uninterrupted(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from dataclasses import replace
+        from strategies import signals
+        rows=[[i*1000,100+i%7,102+i%7,99+i%7,100+i%7,1,1,1,'1'] for i in range(90)]
+        with TemporaryDirectory() as temp:
+            for strategy in ('donchian','ema_trend','pullback','momentum'):
+                params=dict(fast=3,slow=8,entry=4,exit=2,lookback=4,atr_n=3)
+                rule=Rule('BTC',strategy,1000,parameters=params)
+                path=Path(temp)/strategy
+                s=Scanner(self.rt,[rule],checkpoint=path)
+                s.scan({('BTC',1000):rows[:60]},{'BTC':replace(self.q,timestamp=60000)},60000)
+                restored=Scanner(self.rt,[rule],checkpoint=path)
+                restored.scan({('BTC',1000):rows[30:]},{'BTC':replace(self.q,timestamp=90000)},90000)
+                state=restored.states[('BTC',strategy,1000)]
+                self.assertEqual(state.count,90)
+                self.assertEqual(state.last,signals(rows,strategy,**params)[-1])
+    def test_checkpoint_rejects_configuration_and_corruption(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as temp:
+            path=Path(temp)/'state'
+            rule=Rule('BTC','momentum',1000)
+            s=Scanner(self.rt,[rule],checkpoint=path)
+            s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+            with self.assertRaises(ValueError):
+                Scanner(self.rt,[Rule('BTC','momentum',1000,parameters={'lookback':10})],checkpoint=path)
+            path.write_text('{}')
+            with self.assertRaises((ValueError,KeyError)):
+                Scanner(self.rt,[rule],checkpoint=path)
