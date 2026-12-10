@@ -37,6 +37,17 @@ class ShellTests(unittest.TestCase):
                     self.assertFalse(r["trading_enabled"])
                     self.assertEqual(r["exchange"]["state"],"unknown")
 
+    def test_paper_control_local_only(self):
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        client=TestClient(app,base_url="http://127.0.0.1:8080")
+        with patch("backend.paper_bridge",return_value={"mode":"offline_paper","paused":True,"halted":False,"live_trading":False}) as bridge:
+            self.assertEqual(client.post("/api/paper/control/pause").status_code,403)
+            headers={"Origin":"http://127.0.0.1:8080","X-Paper-Control":"1"}
+            self.assertEqual(client.post("/api/paper/control/pause",headers=headers).status_code,200)
+            bridge.assert_called_once_with("pause")
+            self.assertEqual(client.post("/api/paper/control/live",headers=headers).status_code,422)
+
     def test_no_trade_route(self):
         self.assertEqual(self.client.post("/api/trade").status_code, 404)
 
