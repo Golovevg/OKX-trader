@@ -66,12 +66,18 @@ def research(manifest, output):
     candidates=[]
     for candidate in m['candidates']:
         c={}
-        for entry in candidate:
+        rule=candidate if isinstance(candidate,dict) else None
+        entries=rule['components'] if rule is not None else candidate
+        for entry in entries:
             key=entry['bar'],entry['strategy']
             if key in c or key[0] not in BARS: raise ValueError('invalid or duplicate strategy')
             c[key]=entry['params']
         if not c: raise ValueError('empty candidate')
-        candidates.append(c)
+        if rule is not None:
+            if set(rule)!={'components','mode','threshold','conflict'} or rule['mode'] not in ('AND','OR','weighted') or rule['conflict'] not in ('hold','flat'):
+                raise ValueError('invalid combination candidate')
+            candidates.append(rule)
+        else:candidates.append(c)
     settings=m['settings']; limits=Limits(**{k:int(v) if k=='max_age_ms' else D(str(v)) for k,v in m.get('limits',{}).items()})
     result=run(histories,candidates,train=settings['train'],test=settings['test'],warmup=settings['warmup'],holdout_start=holdout,min_trades=settings.get('min_trades',3),initial=D(str(settings.get('initial','100'))),limits=limits,min_sharpe=1.0)
     code={p.name:digest(p) for p in sorted(Path(__file__).parent.glob('*.py')) if not p.name.startswith('test_')}

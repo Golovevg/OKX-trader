@@ -41,3 +41,11 @@ class ResearchJobsTests(unittest.TestCase):
     def test_multi_risk_rejected(self):
         self.prepare()
         with self.assertRaises(ValueError):manifest_for({**self.plan,"risks_pct":[0.5,1]})
+
+    def test_batch(self):
+        self.prepare()
+        p=save_experiment(Experiment(name="batch",strategy="momentum",assets=["BTC"],timeframes=["5m"],markets=["SPOT"],risks_pct=[0.25,0.5,1,1.5,2]))
+        j=enqueue(p["id"])
+        self.assertEqual(len(j["job_ids"]),5)
+        risks={json.loads((self.root/"results"/i/"manifest.json").read_text())["limits"]["risk"] for i in j["job_ids"]}
+        self.assertEqual({float(v) for v in risks},{.0025,.005,.01,.015,.02})

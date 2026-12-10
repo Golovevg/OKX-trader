@@ -37,10 +37,17 @@ def align(rows, higher, bar):
 def build_series(spec, rows, carry, configs):
     """configs maps (bar, strategy) to strategy keyword parameters."""
     if not configs: raise ValueError('missing configs')
+    rule=None
+    if isinstance(configs,dict) and 'components' in configs:
+        rule=configs
+        configs={(c['bar'],c['strategy']):c['params'] for c in rule['components']}
     out={}; cache={}
     for (bar,strategy), params in configs.items():
         if bar not in cache: cache[bar]=aggregate(rows,bar)
         out[f'{bar}:{strategy}']=align(rows,signals(cache[bar],strategy,**params),bar)
+    if rule is not None:
+        from combination_math import combine
+        out={'combination':combine(list(out.values()),[c['weight'] for c in rule['components']],rule['mode'],rule['threshold'],rule['conflict'])}
     return Series(spec,rows,out,carry)
 
 

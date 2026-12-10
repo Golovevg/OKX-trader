@@ -35,7 +35,7 @@ export function CombinationBuilder(){
      if(!r.ok){setMessage("Конфигурация отклонена: проверьте параметры, веса и дубликаты.");return;}
      const item:Saved=await r.json();
      setSaved(old=>[item,...old.filter(x=>x.id!==item.id)]);
-     setMessage("Черновик сохранён. Исполнение не подключено.");
+     setMessage("Конфигурация сохранена. Доступна для исследования.");
    }catch{setMessage("Ошибка сохранения.");}finally{setBusy(false);}
  }
  return <section className="panel library builder">
@@ -59,6 +59,6 @@ export function CombinationBuilder(){
    <h2>Сохранённые конфигурации</h2>
    {saved.map(s=><div key={s.id}><strong>{s.name}</strong><p>{s.mode} · {s.created_at} · Черновик · {s.id.slice(0,12)}</p></div>)}
    {!saved.length&&<p>Пока нет конфигураций.</p>}
-   <p className="muted">Вложенные условия, рыночные фильтры, отдельные выходы и исполнение комбинаций пока не реализованы.</p>
+   <p className="muted">AND, OR и Weighted исполняются в исследовании. Вложенные условия, рыночные фильтры и отдельные выходы пока не реализованы.</p>
  </section>;
 }

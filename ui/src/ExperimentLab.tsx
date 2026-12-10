@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 type Combo = {id:string;name:string;components:{timeframe:string}[];risk_pct:number};
-type Job={id:string;experiment_id:string;status:string;message:string|null;summary:{initial:string;final:string;max_dd:string;sharpe:number|null;folds:number;selected_folds:number;warnings:string[];equity:[number,string][]}|null};
+type Job={id:string;experiment_id:string;status:string;message:string|null;summary:{risk_pct?:string;initial:string;final:string;max_dd:string;sharpe:number|null;folds:number;selected_folds:number;warnings:string[];equity:[number,string][]}|null};
 type Plan = {id:string;name:string;status:string;base_variants:number;created_at:string;strategy:string};
 const assets=["BTC","ETH","SOL","BNB","XRP","DOT","LINK"];
 const frames=["5m","15m","1H","4H","1Dutc"];
@@ -14,7 +14,7 @@ export function ExperimentLab(){
  const [plans,setPlans]=useState<Plan[]>([]);
  const [jobs,setJobs]=useState<Job[]>([]);
  useEffect(()=>{let stopped=false;const refresh=async()=>{try{const r=await fetch("/api/jobs",{cache:"no-store"});if(r.ok&&!stopped)setJobs(await r.json());}catch{}};void refresh();const t=setInterval(refresh,5000);return()=>{stopped=true;clearInterval(t);};},[]);
- async function run(id:string){setBusy(true);try{const r=await fetch("/api/experiments/"+id+"/run",{method:"POST"});const v=await r.json();setMessage(r.ok?"Задание добавлено в очередь":String(v.detail??"Запуск отклонён"));}catch{setMessage("API недоступен");}finally{setBusy(false);}}
+ async function run(id:string){setBusy(true);try{const r=await fetch("/api/experiments/"+id+"/run",{method:"POST"});const v=await r.json();setMessage(r.ok?"Добавлено заданий: "+(v.job_ids?.length??1):String(v.detail??"Запуск отклонён"));}catch{setMessage("API недоступен");}finally{setBusy(false);}}
  const [a,setA]=useState(assets);
  const [f,setF]=useState(frames);
  const [markets,setMarkets]=useState(["SWAP","SPOT"]);
@@ -71,7 +71,7 @@ export function ExperimentLab(){
    <h2>Реестр экспериментов</h2>
    {plans.map(p=><article key={p.id}><strong>{p.name}</strong><p>Черновик · {p.base_variants} вариантов · {p.id.slice(0,12)} · {p.created_at}</p><button disabled={busy} onClick={()=>void run(p.id)}>Поставить в очередь Walk-forward</button></article>)}
    {!plans.length&&<p>Пока нет сохранённых экспериментов.</p>}
-   <h2>Очередь и результаты</h2>{jobs.map(j=><article key={j.id}><strong>{j.status} · {j.id.slice(0,8)}</strong><p>Эксперимент: {j.experiment_id.slice(0,12)}</p>{j.message&&<p>{j.message}</p>}{j.summary&&<><p>Сценарий: {j.summary.initial} → {j.summary.final} USDT · Просадка {(Number(j.summary.max_dd)*100).toFixed(2)}% · Sharpe {j.summary.sharpe??"—"}</p><p>Выбрано окон: {j.summary.selected_folds}/{j.summary.folds}</p>{j.summary.equity.length>1&&(()=>{const vs=j.summary.equity.map(x=>Number(x[1]));const lo=Math.min(...vs),hi=Math.max(...vs);return <svg viewBox="0 0 600 140" width="100%" role="img" aria-label="Капитал сценария"><polyline fill="none" stroke="#60a5fa" strokeWidth="2" points={vs.map((v,i)=>[i*600/(vs.length-1),130-(v-lo)/(hi-lo||1)*120].join(",")).join(" ")}/></svg>;})()}<p>{j.summary.warnings.join(" · ")}</p></>}</article>)}
-   <p className="muted">Первый режим: Walk-forward базовых стратегий, один риск, максимум два инструмента. Нужен отдельный worker и подготовленный оператором scenario.json. Holdout не используется.</p>
+   <h2>Очередь и результаты</h2>{jobs.map(j=><article key={j.id}><strong>{j.status} · {j.id.slice(0,8)}</strong><p>Эксперимент: {j.experiment_id.slice(0,12)}</p>{j.message&&<p>{j.message}</p>}{j.summary&&<><p>Риск {j.summary.risk_pct??"—"}% · Сценарий: {j.summary.initial} → {j.summary.final} USDT · Просадка {(Number(j.summary.max_dd)*100).toFixed(2)}% · Sharpe {j.summary.sharpe??"—"}</p><p>Выбрано окон: {j.summary.selected_folds}/{j.summary.folds}</p>{j.summary.equity.length>1&&(()=>{const vs=j.summary.equity.map(x=>Number(x[1]));const lo=Math.min(...vs),hi=Math.max(...vs);return <svg viewBox="0 0 600 140" width="100%" role="img" aria-label="Капитал сценария"><polyline fill="none" stroke="#60a5fa" strokeWidth="2" points={vs.map((v,i)=>[i*600/(vs.length-1),130-(v-lo)/(hi-lo||1)*120].join(",")).join(" ")}/></svg>;})()}<p>{j.summary.warnings.join(" · ")}</p></>}</article>)}
+   <p className="muted">Первый режим: Walk-forward базовых стратегий и комбинаций, пакет по выбранным рискам, максимум два инструмента. Нужен отдельный worker и подготовленный оператором scenario.json. Holdout не используется.</p>
  </section>;
 }

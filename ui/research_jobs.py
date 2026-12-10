@@ -25,8 +25,8 @@ def job_dir():
 def manifest_for(plan, root=None):
     """Only operator-provisioned scenario input; never use unapproved cost defaults."""
     root=Path(root or inputs()).resolve()
-    if plan["method"]!="walk_forward" or plan["strategy"]=="combination":
-        raise ValueError("Only base-strategy walk-forward is supported")
+    if plan["method"]!="walk_forward":
+        raise ValueError("Only walk-forward is supported")
     if len(plan["risks_pct"])!=1:
         raise ValueError("Select exactly one risk per run")
     names=[a+"-USDT"+("-SWAP" if m=="SWAP" else "") for m in plan["markets"] for a in plan["assets"]]
@@ -37,7 +37,12 @@ def manifest_for(plan, root=None):
     if path.stat().st_size>1000000: raise ValueError("Scenario configuration too large")
     config=json.loads(path.read_text())
     known={s["id"]:s for s in catalog()}
-    ids=list(known) if plan["strategy"]=="all" else [plan["strategy"]]
+    combo=plan.get("combination_snapshot")
+    ids=list(known) if plan["strategy"]=="all" else list({c["strategy"] for c in combo["components"]}) if combo else [plan["strategy"]]
+    if combo:
+        candidates=[{"components":[{"bar":c["timeframe"],"strategy":c["strategy"],"params":c["parameters"],"weight":c["weight"]} for c in combo["components"]],"mode":combo["mode"],"threshold":combo["threshold"],"conflict":combo["conflict"]}]
+    else:
+        candidates=[[{"bar":f,"strategy":k,"params":{p["id"]:p["default"] for p in known[k]["parameters"]}}] for f in plan["timeframes"] for k in ids]
     if plan["strategy_versions"]!={k:known[k]["version"] for k in ids}:
         raise ValueError("Strategy version mismatch; save a new experiment")
     from datetime import date
@@ -45,6 +50,8 @@ def manifest_for(plan, root=None):
     holdout=date.fromisoformat(plan["holdout_start"])
     # The first out-of-sample fold begins on the requested validation boundary.
     warmup=max(200*{"5m":1,"15m":3,"1H":12,"4H":48,"1Dutc":288}[f] for f in plan["timeframes"])
+    if combo:
+        warmup=max(warmup,max((max([200]+[v for k,v in c["parameters"].items() if k!="atr_mult"])+1)*{"5m":1,"15m":3,"1H":12,"4H":48,"1Dutc":288}[c["timeframe"]] for c in combo["components"]))
     train=(validation-start).days*288-warmup
     test=min(30*288,(holdout-validation).days*288)
     if train<2 or test<2: raise ValueError("Insufficient warmup/training interval")
@@ -68,7 +75,7 @@ def manifest_for(plan, root=None):
         instruments[name]=item
     return {"mode":"scenario","start":plan["start"],"end":plan["holdout_start"],"holdout_start":plan["holdout_start"],
             "instruments":instruments,
-            "candidates":[[{"bar":f,"strategy":k,"params":{p["id"]:p["default"] for p in known[k]["parameters"]}}] for f in plan["timeframes"] for k in ids],
+            "candidates":candidates,
             "settings":{"train":train,"test":test,"warmup":warmup,"initial":str(plan["capital"])},
             "limits":{"risk":str(Decimal(str(plan["risks_pct"][0]))/100),"total_risk":"0.02","group_risk":"0.02","leverage":str(plan["max_leverage"]),"drawdown":str(Decimal(str(plan["max_drawdown_pct"]))/100)}}
 
@@ -77,18 +84,21 @@ def enqueue(experiment_id):
         row=c.execute("SELECT payload FROM experiments WHERE id=?",(experiment_id,)).fetchone()
         if row is None: raise ValueError("Experiment not found")
         plan=json.loads(row[0])
-        manifest=manifest_for(plan)
+        manifests=[manifest_for({**plan,"risks_pct":[risk]}) for risk in plan["risks_pct"]]
         # Freeze the configuration at submission; input bytes are hashed by research_cli.
-        ident=uuid.uuid4().hex
         c.execute("BEGIN IMMEDIATE")
-        if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running')").fetchone()[0]>=8:
+        if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running')").fetchone()[0]+len(manifests)>32:
             raise ValueError("Queue capacity reached")
-        dest=job_dir()/ident
-        dest.mkdir(parents=True,exist_ok=False)
-        (dest/"manifest.json").write_text(json.dumps(manifest,sort_keys=True,allow_nan=False))
-        now=time.time()
-        c.execute("INSERT INTO research_jobs VALUES (?,?,?,?,?,?,?)",(ident,experiment_id,"queued",now,now,None,None))
-        return {"id":ident,"status":"queued","experiment_id":experiment_id}
+        queued=[]
+        for manifest in manifests:
+            ident=uuid.uuid4().hex
+            dest=job_dir()/ident
+            dest.mkdir(parents=True,exist_ok=False)
+            (dest/"manifest.json").write_text(json.dumps(manifest,sort_keys=True,allow_nan=False))
+            now=time.time()
+            c.execute("INSERT INTO research_jobs VALUES (?,?,?,?,?,?,?)",(ident,experiment_id,"queued",now,now,None,None))
+            queued.append(ident)
+        return {"id":queued[0],"job_ids":queued,"status":"queued","experiment_id":experiment_id}
 
 def jobs():
     with closing(db()) as c:
@@ -120,7 +130,7 @@ def run_one():
         stride=max(1,(len(curve)+499)//500)
         sampled=curve[::stride]
         if curve and sampled[-1]!=curve[-1]:sampled.append(curve[-1])
-        summary={"mode":"scenario_only","initial":str(r["initial"]),"final":str(r["final"]),
+        summary={"mode":"scenario_only","risk_pct":str(Decimal(payload["manifest"]["limits"]["risk"])*100),"initial":str(r["initial"]),"final":str(r["final"]),
                  "max_dd":str(r["max_dd"]),"sharpe":r["sharpe"],"halted":r["halted"],
                  "folds":len(r["folds"]),"selected_folds":sum(f["selected"] is not None for f in r["folds"]),
                  "equity":[[t,str(v)] for t,v in sampled],"warnings":payload["warnings"]}
