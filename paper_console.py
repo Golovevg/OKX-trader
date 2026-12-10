@@ -130,9 +130,9 @@ class Console:
                     Path(self.cycle.report).unlink(missing_ok=True)
                     raise
             self.publish_control_observation()
-    def publish_control_observation(self):
+    def publish_control_observation(self,*,clean_shutdown=False):
         try:
-            self.cycle.write_report(self.error)
+            self.cycle.write_report(self.error,clean_shutdown=clean_shutdown)
         except Exception as exc:
             self.gate.paused=True; self.runtime.risk.halted=True; self.error=type(exc).__name__
             for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
@@ -174,8 +174,7 @@ class Console:
                 if not clean: self.runtime.risk.halted=True
                 for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
                 try:
-                    self.publish_control_observation()
-                    self.runtime.persist(clean_shutdown=clean)
+                    self.publish_control_observation(clean_shutdown=clean)
                 except Exception:
                     self.runtime.risk.halted=True
                     Path(self.cycle.report).unlink(missing_ok=True)
