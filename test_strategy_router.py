@@ -110,3 +110,19 @@ class RouterTests(unittest.TestCase):
             path.write_text('{}')
             with self.assertRaises((ValueError,KeyError)):
                 Scanner(self.rt,[rule],checkpoint=path)
+
+    def test_checkpoint_prevents_replay_after_uncertain_submission(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as temp:
+            path=Path(temp)/'state'
+            rules=[Rule('BTC','momentum',1000)]
+            s=Scanner(self.rt,rules,checkpoint=path)
+            with self.mock_kernel({'momentum':1}):
+                with patch.object(self.rt,'submit',side_effect=RuntimeError('uncertain submission')):
+                    with self.assertRaises(RuntimeError):
+                        s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+            restored=Scanner(self.rt,rules,checkpoint=path)
+            self.assertIn(('BTC','momentum',1000,0),restored.seen)
+            restored.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+            self.assertEqual(self.calls,[])
