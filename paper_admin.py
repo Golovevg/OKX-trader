@@ -17,7 +17,6 @@ class Admin(Dashboard):
         self.manager=ConfigManager(self,config,archive,get)
         self.journal=Path(directory)/'pending_events.json'
         self.pending=json.loads(self.journal.read_text()) if self.journal.exists() else []
-        self.audit_offset=0
         self.audit_session=uuid.uuid4().hex
         self.audit_seen=0
         self.fill_offset=0
@@ -41,23 +40,27 @@ class Admin(Dashboard):
         start=sequence-len(audit)
         if self.audit_seen<start: raise ValueError('unarchived audit window lost')
         events.extend(('decision',dict(session=self.audit_session,index=start+i,decision=a)) for i,a in enumerate(audit) if start+i>=self.audit_seen)
-        self.pending.extend(events); atomic_write(self.journal,canonical(self.pending)); self.audit_offset=len(audit); self.audit_seen=sequence; self.fill_offset=len(r.sim.fills)
+        self.pending.extend(events); atomic_write(self.journal,canonical(self.pending)); self.audit_seen=sequence; self.fill_offset=len(r.sim.fills)
+    def archive_failure(self,exc):
+        with self.lock:
+            self.db_ok=False
+            self.error=type(exc).__name__
+            self.action('emergency')
     def step(self):
-        with self.lock:
-            try:
-                self.flush(); self.archive.record('health',{'mode':'offline_paper'}); self.db_ok=True
-            except Exception:
-                self.db_ok=False; self.gate.paused=True
-                self.runtime.risk.halted=True
-                for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
-                self.runtime.persist()
-                self.report=None; self.publish_control_observation()
+        # The worker exclusively owns pending events and archive cursors.
+        # Database waits must not hold the engine control lock.
+        try:
+            self.flush()
+            self.archive.record('health',{'mode':'offline_paper'})
+            with self.lock: self.db_ok=True
+        except Exception as exc:
+            self.archive_failure(exc)
         super().step()
-        with self.lock:
-            try:
-                self.collect(); self.flush()
-            except Exception:
-                self.db_ok=False; self.gate.paused=True
+        try:
+            with self.lock: self.collect()
+            self.flush()
+        except Exception as exc:
+            self.archive_failure(exc)
     def action(self,action):
         with self.lock:
             if action=='start' and not self.db_ok: raise ValueError('archive unavailable')
