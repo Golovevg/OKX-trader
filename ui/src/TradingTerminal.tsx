@@ -5,7 +5,7 @@ export function TradingTerminal(){
  const [s,setS]=useState<Snapshot|null>(null);
  const [failed,setFailed]=useState(false);
  const [mode,setMode]=useState<'paper'|'demo'|'live'>('paper');
- const [control,setControl]=useState<{paused:boolean|null;halted:boolean|null;available:boolean;flat?:boolean;worker_alive?:boolean;shutdown_requested?:boolean}|null>(null);
+ const [control,setControl]=useState<{paused:boolean|null;halted:boolean|null;available:boolean;flat?:boolean;worker_alive?:boolean;shutdown_requested?:boolean;launch_supported?:boolean}|null>(null);
  const generation=useRef(0);
  const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState('');
@@ -13,7 +13,7 @@ export function TradingTerminal(){
   if(!window.confirm('Paper: '+action+'? Реальные сделки не выполняются.'))return;
   if(mode!=='paper')return;
   generation.current++;setBusy(true);setControl(null);
-  try{const r=await fetch('/api/engine/'+mode+'/control/'+action,{method:'POST',headers:{'X-Paper-Control':'1'},signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();setControl({...await r.json(),available:true});setMessage(action==='shutdown'?'Запрос завершения принят; остановка процесса ещё не подтверждена.':'Команда подтверждена движком');}catch{setMessage('Результат не подтверждён. Проверьте состояние перед повтором.');}finally{setBusy(false);}
+  try{const r=await fetch('/api/engine/'+mode+'/control/'+action,{method:'POST',headers:{'X-Paper-Control':'1'},signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();const result=await r.json();setControl(action==='launch'?null:{...result,available:true});setMessage(action==='launch'?'Запуск запрошен. Ожидается подтверждение управляющего API.':action==='shutdown'?'Запрос завершения принят; остановка процесса ещё не подтверждена.':'Команда подтверждена движком');}catch{setMessage('Результат не подтверждён. Проверьте состояние перед повтором.');}finally{setBusy(false);}
  }
  useEffect(()=>{
   let stopped=false;let timer:ReturnType<typeof setTimeout>;let c:AbortController;
@@ -39,6 +39,7 @@ export function TradingTerminal(){
   {mode!=='paper'&&<p role="status">Адаптер исполнения не подключён. Команды заблокированы; данные Paper не отображаются.</p>}
   <p>{control?.available?'Связь с управляющим API подтверждена':'Управляющий API недоступен'}</p>
   <p>{control?.available?`Рабочий поток: ${control.worker_alive?'активен':'не подтверждён'} · Пауза: ${control.paused?'да':'нет'} · Остановка: ${control.halted?'да':'нет'}`:''}</p>
+  <button disabled={busy||mode!=='paper'||!control?.launch_supported||control.available} onClick={()=>void command('launch')}>Запустить процесс</button>
   <button disabled={busy||mode!=='paper'||!control?.available||control.halted||!control.paused||control.shutdown_requested||!control.worker_alive} onClick={()=>void command('start')}>Разрешить входы</button> <button disabled={busy||mode!=='paper'||!control?.available} onClick={()=>void command('pause')}>Пауза</button> <button disabled={busy||mode!=='paper'||!control?.available} onClick={()=>void command('emergency')}>Аварийная остановка</button>
   <button disabled={busy||mode!=='paper'||!control?.available||!control.paused||!control.flat||control.shutdown_requested} onClick={()=>void command('shutdown')}>Завершить процесс</button>
   <p role="status">{message}</p>
@@ -51,6 +52,6 @@ export function TradingTerminal(){
   <h2>Исполнения из контрольной точки</h2><p>Контрольная точка: {s?.checkpoint_state==="checksum_ok"?"Контрольная сумма верна":s?.checkpoint_state==="invalid"?"Повреждена":"Недоступна"}. Снимок независим от отчёта.</p>
   {s?.fills?<div className="table-scroll"><table><thead><tr>{["Время","Инструмент","Сторона","Количество","Цена","Комиссия"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{[...s.fills].reverse().map(f=><tr key={f.order_id+":"+f.timestamp_ms}><td>{new Date(f.timestamp_ms).toLocaleString("ru-RU")}</td><td>{f.instrument}</td><td>{f.side===1?"Покупка":"Продажа"}</td><td>{f.quantity}</td><td>{f.price}</td><td>{f.fee}</td></tr>)}</tbody></table>{!s.fills.length&&<p>Нет исполнений в контрольной точке</p>}</div>:<p>Неизвестно</p>}
   <h2>Журнал решений сканера</h2>{s?.audit?<div className="table-scroll"><table><thead><tr><th>Идентификатор</th><th>Причина</th></tr></thead><tbody>{[...s.audit].reverse().map((a,i)=><tr key={i}><td>{a.order_id}</td><td>{a.reason}</td></tr>)}</tbody></table>{!s.audit.length&&<p>Нет записей в отчёте</p>}</div>:<p>Неизвестно</p>}
-  <p>Demo и Live не подключены. Управление только существующим локальным paper-процессом. Запуск процесса и применение конфигурации отдельно.</p>
+  <p>Demo и Live не подключены. Управление только существующим локальным paper-процессом. Запуск процесса требует предварительной настройки локального размещения оператором.</p>
  </section>;
 }
