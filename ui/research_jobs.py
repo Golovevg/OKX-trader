@@ -6,7 +6,7 @@ import sqlite3
 import time
 import uuid
 import shutil
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from decimal import Decimal
 from experiments import db as experiment_db
@@ -107,8 +107,27 @@ def freeze_inputs(manifest):
     manifest["queued_input_sha256"]=hashes
     return manifest
 
+@contextmanager
+def queue_transaction():
+    # Keep the database as the authority. Rollback removes only directories
+    # created by this transaction; a process crash can still leave orphans.
+    created=[]
+    try:
+        with closing(db()) as c,c:
+            yield c,created
+    except BaseException:
+        for dest in reversed(created):
+            shutil.rmtree(dest,ignore_errors=True)
+        raise
+
+def create_job_directory(ident,created):
+    dest=job_dir()/ident
+    dest.mkdir(parents=True,exist_ok=False)
+    created.append(dest)
+    return dest
+
 def enqueue(experiment_id):
-    with closing(db()) as c, c:
+    with queue_transaction() as (c,created):
         row=c.execute("SELECT payload FROM experiments WHERE id=?",(experiment_id,)).fetchone()
         if row is None: raise ValueError("Experiment not found")
         plan=json.loads(row[0])
@@ -125,8 +144,7 @@ def enqueue(experiment_id):
         queued=[]
         for manifest in manifests:
             ident=uuid.uuid4().hex
-            dest=job_dir()/ident
-            dest.mkdir(parents=True,exist_ok=False)
+            dest=create_job_directory(ident,created)
             (dest/"manifest.json").write_text(json.dumps(manifest,sort_keys=True,allow_nan=False))
             now=time.time()
             c.execute("INSERT INTO research_jobs VALUES (?,?,?,?,?,?,?)",(ident,experiment_id,"queued",now,now,None,None))
@@ -190,15 +208,15 @@ def cancel(ident):
         return {"id":ident,"status":status}
 
 def retry(ident):
-    with closing(db()) as c,c:
+    with queue_transaction() as (c,created):
         c.execute("BEGIN IMMEDIATE")
         row=c.execute("SELECT experiment_id,status FROM research_jobs WHERE id=?",(ident,)).fetchone()
         if row is None or row[1] not in ("failed","interrupted","cancelled"):raise ValueError("Job cannot be retried")
         if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running','cancelling')").fetchone()[0]>=140:raise ValueError("Queue capacity reached")
-        new=uuid.uuid4().hex;dest=job_dir()/new;dest.mkdir(parents=True,exist_ok=False)
         original=job_dir()/ident/"manifest.json"
         if json.loads(original.read_text()).get("evaluation",{}).get("kind")=="holdout":
-            dest.rmdir();raise ValueError("Holdout cannot be retried")
+            raise ValueError("Holdout cannot be retried")
+        new=uuid.uuid4().hex;dest=create_job_directory(new,created)
         shutil.copyfile(original,dest/"manifest.json")
         now=time.time()
         c.execute("INSERT INTO research_jobs VALUES (?,?,?,?,?,?,?)",(new,row[0],"queued",now,now,None,None))
