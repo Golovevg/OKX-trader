@@ -1,6 +1,7 @@
 """Read-only polling adapter for offline paper simulation. No order API."""
 from decimal import Decimal as D
 from copy import deepcopy
+import json
 import hashlib
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -56,7 +57,7 @@ class PaperCycle:
             if self.retired: return None
             generation=self.generation
             specs=dict(self.specs)
-        histories={}; quotes={}; sizes={}; error=None
+        histories={}; quotes={}
         errors=[]
         def fail(exc):
             with self.lock:
@@ -131,7 +132,6 @@ class PaperCycle:
                         self.scanner.scan(histories,quotes,now)
             except Exception as exc: fail(exc)
         with self.lock:
-            if errors: self.runtime.persist()
             return self.write_report('; '.join(errors) or None)
     def write_report(self,error):
         with self.lock:
@@ -139,9 +139,15 @@ class PaperCycle:
     def _write_report(self,error):
         paused=self.runtime.store.status()['paused']
         if type(paused) is not bool: raise ValueError('invalid pause state')
+        # Persist the exact state underlying this observation before publishing it.
+        self.runtime.persist()
+        checkpoint=json.loads(self.runtime.path.read_bytes())
+        if hashlib.sha256(canonical(checkpoint['state'])).hexdigest()!=checkpoint['sha256']:
+            raise ValueError('invalid report checkpoint')
         report=dict(mode='offline_paper',timestamp=self.clock(),error=error,paused=paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,account={k:str(v) for k,v in self.runtime.account().items()},audit=deepcopy(self.scanner.audit),positions={k:str(v.quantity) for k,v in self.runtime.ledger.positions.items()})
         # Publish a bounded coherent observation from the same locked state.
         report['snapshot_version']=1
+        report['checkpoint_sha256']=checkpoint['sha256']
         report['peak']=str(self.runtime.peak)
         report['fills']=[dict(order_id=f.order_id,instrument=self.runtime.sim.orders[f.order_id].instrument,side=self.runtime.sim.orders[f.order_id].side,quantity=str(f.quantity),price=str(f.price),fee=str(f.fee),timestamp_ms=f.timestamp_ms) for f in self.runtime.sim.fills[-100:]]
         report['snapshot_sha256']=hashlib.sha256(canonical(report)).hexdigest()
