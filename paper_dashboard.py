@@ -3,7 +3,7 @@ import argparse, html, json, threading, time
 from pathlib import Path
 from decimal import Decimal as D
 from http.server import ThreadingHTTPServer
-from paper_console import Console, handler, load
+from paper_console import Console, handler, load, exclusive_state
 from paper_analytics import trade_stats, daily_sharpe
 from recovery import atomic_write, canonical
 from okx_data import public_get
@@ -60,5 +60,11 @@ def main():
         c=refresh_specs(json.loads(Path(a.config).read_text())); out=Path(a.refresh_specs_out)
         with out.open('x') as f: json.dump(c,f,indent=2)
         return
-    c=Dashboard(a.config,a.directory); server=ThreadingHTTPServer(('127.0.0.1',a.port),dashboard_handler(c)); threading.Thread(target=c.worker,daemon=True).start(); server.serve_forever()
+    with exclusive_state(a.directory):
+        c=Dashboard(a.config,a.directory)
+        with ThreadingHTTPServer(('127.0.0.1',a.port),dashboard_handler(c)) as server:
+            c.start_worker()
+            try: server.serve_forever()
+            finally:
+                c.stop_requested.set(); c.worker_thread.join()
 if __name__=='__main__': main()
