@@ -85,3 +85,22 @@ class MultiTests(unittest.TestCase):
         with patch('multi_runtime.atomic_write') as write:
             self.r.persist()
             write.assert_not_called()
+
+    def test_clean_seal_rejects_changed_limits(self):
+        from risk_engine import Limits
+        self.store.paused=True
+        self.r.persist(clean_shutdown=True)
+        restored=MultiRuntime(self.p,self.store,D(10000),limits=Limits(drawdown=D('.1')))
+        self.assertTrue(restored.risk.halted)
+        self.assertFalse(restored.ready())
+    def test_clean_seal_rejects_excessive_drawdown(self):
+        self.store.paused=True
+        self.r.peak=D(20000)
+        with self.assertRaises(ValueError): self.r.persist(clean_shutdown=True)
+    def test_clean_seal_requires_paused_store_on_restore(self):
+        self.store.paused=True
+        self.r.persist(clean_shutdown=True)
+        self.store.paused=False
+        restored=MultiRuntime(self.p,self.store,D(10000))
+        self.assertTrue(restored.risk.halted)
+        self.assertFalse(restored.ready())
