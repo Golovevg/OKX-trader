@@ -1,5 +1,6 @@
 """Offline closed-bar scanner. Explicit quote events; no exchange access."""
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from decimal import Decimal as D
 from strategies import signals,required_bars
 from risk_engine import Request
@@ -13,6 +14,9 @@ class Rule:
     priority: int = 0
     parameters: dict = field(default_factory=dict)
     reward: D = D(2)
+
+    def __post_init__(self):
+        object.__setattr__(self, "parameters", MappingProxyType(dict(self.parameters)))
 
 @dataclass(frozen=True)
 class Quote:
