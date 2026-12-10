@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 from fastapi.testclient import TestClient
@@ -44,8 +45,8 @@ class ResearchE2E(unittest.TestCase):
         job=self.client.get("/api/jobs").json()[0]
         self.assertEqual(job["status"],"completed",job)
         s=job["summary"]
-        self.assertEqual(s["final"],"100")
-        self.assertEqual(s["max_dd"],"0")
+        self.assertEqual(Decimal(s["final"]),Decimal("100"))
+        self.assertEqual(Decimal(s["max_dd"]),Decimal("0"))
         self.assertEqual(s["folds"],1)
         self.assertEqual(s["selected_folds"],0)
         self.assertEqual(len(s["equity"]),288)
