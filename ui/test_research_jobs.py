@@ -126,3 +126,21 @@ class ResearchJobsTests(unittest.TestCase):
         self.assertFalse(orphan.exists())
         self.assertTrue((root/ident/"manifest.json").is_file())
         self.assertTrue((unknown/"result.json").is_file())
+
+    def test_joint_risk_uses_one_capital_per_risk_level(self):
+        from copy import deepcopy
+        self.prepare()
+        for asset in ('ETH','SOL'):
+            self.config['instruments'][asset+'-USDT']=deepcopy(self.config['instruments']['BTC-USDT'])
+        (self.root/'scenario.json').write_text(json.dumps(self.config))
+        p=save_experiment(Experiment(name='joint',strategy='momentum',assets=['BTC','ETH','SOL'],markets=['MARGIN'],timeframes=['5m'],risks_pct=[0.5,1],joint_risk=True))
+        result=enqueue(p['id'])
+        self.assertEqual(len(result['job_ids']),2)
+        for ident in result['job_ids']:
+            m=json.loads((self.root/'results'/ident/'manifest.json').read_text())
+            self.assertEqual(set(m['instruments']),{'BTC-USDT','ETH-USDT','SOL-USDT'})
+            self.assertEqual(float(m['settings']['initial']),100)
+            self.assertEqual(m['limits']['total_risk'],'0.02')
+    def test_joint_risk_rejects_duplicate_spot_book(self):
+        with self.assertRaises(ValueError):
+            Experiment(name='duplicate',strategy='momentum',assets=['BTC'],markets=['SPOT','MARGIN'],timeframes=['5m'],joint_risk=True)
