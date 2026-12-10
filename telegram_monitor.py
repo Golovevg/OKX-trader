@@ -37,8 +37,11 @@ def observed_reply(update, *, allowed_users, chat_id, observation):
     paused=state.get('paused')
     status={'mode':'research','paused':paused} if valid and type(paused) is bool else None
     answer=reply(update,allowed_users=allowed_users,chat_id=chat_id,status=status)
-    if answer is None or status is None: return answer
+    if answer is None: return answer
     command=update['message']['text'].strip()
     if command in ('/status','/health'):
-        answer+='\nPaper observation: '+state['state']+'\nProcess liveness: not independently checked.'
+        if status is not None: answer+='\nPaper observation: '+state['state']
+        if state.get('liveness_verified') is True and type(state.get('worker_alive')) is bool:
+            answer+='\nPaper process: responded; worker: '+('alive' if state['worker_alive'] else 'stopped')
+        elif status is not None: answer+='\nProcess liveness: not independently checked.'
     return answer

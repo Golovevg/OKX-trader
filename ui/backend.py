@@ -37,11 +37,12 @@ def health():
     return {"status": "ok", "component": "ui", "trading_enabled": False}
 
 @app.get("/api/status")
-def status():
+def status(request:Request):
+    bridge,probe=monitor_bridge(request)
     # A running UI is not evidence that an independent worker is healthy.
     return {
         "ui": {"state": "ok"},
-        "engine": engine_observation(snapshot()),
+        "engine": engine_observation(snapshot(),bridge,probe),
         "exchange": {"state": "unknown"},
         "data": {"state": "unknown"},
         "trading_enabled": False,
@@ -88,8 +89,9 @@ def terminal():
     return snapshot()
 
 @app.get("/api/monitor")
-def monitoring():
-    return monitor()
+def monitoring(request:Request):
+    bridge,probe=monitor_bridge(request)
+    return monitor(bridge,probe)
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
@@ -147,6 +149,14 @@ def local_peer(request):
         return request.client is not None and ipaddress.ip_address(request.client.host).is_loopback
     except (ValueError,TypeError):
         return False
+
+def monitor_bridge(request):
+    # The monitoring route remains read-only. Never forward a remote request to
+    # the authenticated local control bridge, and never expose its token.
+    if not local_peer(request): return None,"local_only"
+    if len(os.getenv("OKX_PAPER_BRIDGE_TOKEN",""))<32: return None,"not_configured"
+    try: return paper_bridge(),"responding"
+    except HTTPException: return None,"bridge_unconfirmed"
 
 @app.get("/api/engine/demo/account")
 def demo_account(request:Request):

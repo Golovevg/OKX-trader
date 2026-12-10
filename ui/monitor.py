@@ -72,7 +72,7 @@ def registry():
     except (OSError,sqlite3.Error):
         return None
 
-def engine_observation(s):
+def engine_observation(s,bridge=None,probe_state='not_configured'):
     # A persisted observation is not a process liveness or exchange check.
     state=s['state']
     if state=='fresh':
@@ -83,13 +83,33 @@ def engine_observation(s):
             elif s.get('snapshot_consistency')!='verified': state='unverified_report'
             elif s['checkpoint_state']!='checksum_ok': state='checkpoint_unavailable'
             elif s.get('checkpoint_match') is not True: state='unverified_report'
-    return dict(state=state,timestamp=s['timestamp'],age_seconds=s['age_seconds'],source='paper_report',paused=s['paused'],liveness_verified=False,snapshot_consistency=s.get('snapshot_consistency','unverified'),checkpoint_match=s.get('checkpoint_match'))
+    result=dict(state=state,report_state=state,timestamp=s['timestamp'],age_seconds=s['age_seconds'],source='paper_report',paused=s['paused'],liveness_verified=False,snapshot_consistency=s.get('snapshot_consistency','unverified'),checkpoint_match=s.get('checkpoint_match'),
+                process_state=probe_state,worker_alive=None,shutdown_requested=None,bridge_paused=None,bridge_halted=None,bridge_error_present=None,archive_ok=None,
+                cycle_in_progress=None,cycle_elapsed_ms=None,last_cycle_age_ms=None,last_cycle_duration_ms=None,interval_ms=None)
+    if bridge is None: return result
+    flags=('paused','halted','worker_alive','shutdown_requested','error_present','cycle_in_progress')
+    times=('cycle_elapsed_ms','last_cycle_age_ms','last_cycle_duration_ms')
+    if not isinstance(bridge,dict) or bridge.get('mode')!='offline_paper' or bridge.get('live_trading') is not False or any(type(bridge.get(k)) is not bool for k in flags) or any(bridge.get(k) is not None and (type(bridge[k]) is not int or bridge[k]<0) for k in times) or type(bridge.get('interval_ms')) is not int or bridge['interval_ms']<=0 or (bridge.get('archive_ok') is not None and type(bridge['archive_ok']) is not bool) or bridge['cycle_in_progress']!=(bridge.get('cycle_elapsed_ms') is not None) or (bridge.get('last_cycle_age_ms') is None)!=(bridge.get('last_cycle_duration_ms') is None):
+        result['process_state']='invalid_bridge'
+        return result
+    result.update(source='paper_bridge_and_report',liveness_verified=True,process_state='responding',worker_alive=bridge['worker_alive'],shutdown_requested=bridge['shutdown_requested'],bridge_paused=bridge['paused'],bridge_halted=bridge['halted'],bridge_error_present=bridge['error_present'],archive_ok=bridge.get('archive_ok'),cycle_in_progress=bridge['cycle_in_progress'],interval_ms=bridge['interval_ms'],**{k:bridge.get(k) for k in times})
+    # Process response proves reachability, not healthy trading or a fresh poll.
+    if bridge['shutdown_requested']: result['process_state']='shutdown_requested'
+    elif not bridge['worker_alive']: result['process_state']='worker_stopped'
+    elif bridge['halted']: result['process_state']='risk_halted'
+    elif bridge.get('archive_ok') is False: result['process_state']='archive_unavailable'
+    elif bridge['error_present']: result['process_state']='worker_error'
+    elif bridge['last_cycle_age_ms'] is None: result['process_state']='awaiting_first_cycle'
+    elif state=='recent_report' and (bridge['paused'] or bridge['halted']) or state=='paused' and not bridge['paused']:
+        result['process_state']='report_disagreement'
+    return result
 
-def monitor():
+def monitor(bridge=None,probe_state='not_configured'):
     s=snapshot()
     q=queue_report()
+    observation=engine_observation(s,bridge,probe_state)
     return dict(observed_at=int(time.time()*1000),ui="ok",paper_report=s["state"],
                 paper_timestamp=s["timestamp"],paper_halted=s["halted"],paper_paused=s["paused"],paper_error_present=s["error_present"],
                 checkpoint=s["checkpoint_state"],history=history(),registry=registry(),
-                engine=engine_observation(s)["state"],engine_observation=engine_observation(s),exchange="unknown",telegram="not_integrated",
+                engine=observation["state"],engine_observation=observation,exchange="unknown",telegram="not_integrated",
                 ai="not_integrated",worker=q["state"],research_queue=q,live_trading=False)

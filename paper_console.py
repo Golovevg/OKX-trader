@@ -62,6 +62,7 @@ class Console:
         self.gate=Gate(); self.runtime=MultiRuntime(p/'state.json',self.gate,capital,self.config['max_positions'],limits=limits)
         self.cycle=PaperCycle(self.runtime,rules,specs,p/'report.json'); self.lock=self.cycle.lock; self.report=None; self.error=None; self.token=secrets.token_urlsafe(32)
         self.worker_thread=None; self.stop_requested=threading.Event(); self.clean_stop_requested=False
+        self.cycle_started=None; self.cycle_completed=None; self.cycle_duration_ms=None
         self.bridge_token=os.getenv('OKX_PAPER_BRIDGE_TOKEN')
         if self.bridge_token is not None and len(self.bridge_token)<32: raise ValueError('bridge token too short')
     def flat(self):
@@ -69,7 +70,12 @@ class Console:
         return not r.meta and not r.risk.pending and not r.sim.active and not any(p.quantity for p in r.ledger.positions.values())
     def control_state(self):
         with self.lock:
-            return dict(mode='offline_paper',paused=self.gate.paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,live_trading=False,applied_revision=self.applied_revision,shutdown_requested=self.stop_requested.is_set(),worker_alive=self.worker_thread is not None and self.worker_thread.is_alive(),flat=self.flat())
+            now=time.monotonic()
+            return dict(mode='offline_paper',paused=self.gate.paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,live_trading=False,applied_revision=self.applied_revision,shutdown_requested=self.stop_requested.is_set(),worker_alive=self.worker_thread is not None and self.worker_thread.is_alive(),flat=self.flat(),
+                        error_present=self.error is not None,cycle_in_progress=self.cycle_started is not None,
+                        cycle_elapsed_ms=None if self.cycle_started is None else int((now-self.cycle_started)*1000),
+                        last_cycle_age_ms=None if self.cycle_completed is None else int((now-self.cycle_completed)*1000),
+                        last_cycle_duration_ms=self.cycle_duration_ms,interval_ms=int(self.config['interval']*1000))
     def commit_config(self,config,revision):
         # Single durable configuration authority; base input remains immutable.
         saved=dict(base_config_hash=self.base_config_hash,revision=revision or 0,config=config)
@@ -165,7 +171,17 @@ class Console:
     def worker(self):
         try:
             while not self.stop_requested.is_set():
-                self.step()
+                with self.lock: self.cycle_started=time.monotonic()
+                try:
+                    self.step()
+                except BaseException:
+                    with self.lock: self.cycle_started=None
+                    raise
+                else:
+                    with self.lock:
+                        self.cycle_completed=time.monotonic()
+                        self.cycle_duration_ms=int((self.cycle_completed-self.cycle_started)*1000)
+                        self.cycle_started=None
                 self.stop_requested.wait(self.config['interval'])
         finally:
             with self.lock:

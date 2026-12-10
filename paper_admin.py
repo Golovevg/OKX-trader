@@ -80,6 +80,9 @@ class Admin(Dashboard):
         with self.lock:
             if action=='start' and not self.db_ok: raise ValueError('archive unavailable')
             super().action(action)
+    def control_state(self):
+        with self.lock:
+            return {**super().control_state(),'archive_ok':self.db_ok}
     def snapshot(self):
         with self.lock:
             s=super().snapshot(); s['db_ok']=self.db_ok; return s
