@@ -28,3 +28,11 @@ class MonitorTests(unittest.TestCase):
                 self.assertIn('Paper observation: '+state,result)
                 self.assertIn('Trading: disabled',result)
             self.assertIsNone(observed_reply(self.message(uid=2),allowed_users={1},chat_id=1,observation=observation))
+
+    def test_observed_live_process_with_stale_report_is_not_healthy(self):
+        from telegram_monitor import observed_reply
+        o={'engine_observation':{'state':'stale','paused':None,'liveness_verified':True,'worker_alive':False}}
+        result=observed_reply(self.message('/health'),allowed_users={1},chat_id=1,observation=o)
+        self.assertIn('unavailable',result)
+        self.assertIn('worker: stopped',result)
+        self.assertNotIn('Trading: enabled',result)

@@ -95,8 +95,11 @@ class ShellTests(unittest.TestCase):
                 headers={"Origin":"http://127.0.0.1:8080","X-Paper-Control":"1"}
                 endpoint="/api/engine/paper/control"
                 try:
-                    with patch.dict("os.environ",{"OKX_PAPER_BRIDGE_TOKEN":"x"*40,"OKX_PAPER_BRIDGE_PORT":str(server.server_port)}):
+                    with patch.dict("os.environ",{"OKX_PAPER_BRIDGE_TOKEN":"x"*40,"OKX_PAPER_BRIDGE_PORT":str(server.server_port),"OKX_PAPER_READ_DIR":str(path/"state")}):
                         self.assertTrue(client.get(endpoint).json()["paused"])
+                        observation=client.get("/api/status").json()["engine"]
+                        self.assertTrue(observation["liveness_verified"])
+                        self.assertEqual(observation["process_state"],"worker_stopped")
                         self.assertFalse(client.post(endpoint+"/start",headers=headers).json()["paused"])
                         self.assertTrue(client.post(endpoint+"/pause",headers=headers).json()["paused"])
                         self.assertTrue(client.post(endpoint+"/emergency",headers=headers).json()["halted"])
@@ -150,6 +153,26 @@ class ShellTests(unittest.TestCase):
             self.assertEqual(remote.get("/api/paper/control",headers=headers).status_code,403)
             self.assertEqual(remote.get("/api/engine/demo/account",headers=headers).status_code,403)
             bridge.assert_not_called(); launch.assert_not_called(); read.assert_not_called()
+
+    def test_monitor_bridge_local_read_only_and_invalid_response(self):
+        from unittest.mock import patch
+        from fastapi import HTTPException
+        bridge=dict(mode='offline_paper',live_trading=False,paused=True,halted=False,worker_alive=True,shutdown_requested=False,error_present=False,cycle_in_progress=False,cycle_elapsed_ms=None,last_cycle_age_ms=100,last_cycle_duration_ms=20,interval_ms=5000)
+        with patch.dict("os.environ",{"OKX_PAPER_BRIDGE_TOKEN":"x"*40}),patch("backend.paper_bridge",return_value=bridge) as call:
+            for endpoint in ("/api/status","/api/monitor"):
+                body=self.client.get(endpoint).json()
+                o=body.get("engine_observation",body["engine"])
+                self.assertEqual(o["process_state"],"responding")
+                self.assertTrue(o["liveness_verified"])
+            self.assertEqual(call.call_count,2)
+            remote=TestClient(app,client=("192.0.2.10",50000))
+            o=remote.get("/api/status",headers={"X-Forwarded-For":"127.0.0.1"}).json()["engine"]
+            self.assertEqual(o["process_state"],"local_only")
+            self.assertEqual(call.call_count,2)
+            call.side_effect=HTTPException(503,"unavailable")
+            o=self.client.get("/api/status").json()["engine"]
+            self.assertEqual(o["process_state"],"bridge_unconfirmed")
+            self.assertFalse(o["liveness_verified"])
 
 if __name__ == "__main__":
     unittest.main()

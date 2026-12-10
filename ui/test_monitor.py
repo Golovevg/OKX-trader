@@ -67,3 +67,16 @@ class MonitorTests(unittest.TestCase):
                 o=engine_observation({**s,**changes})
                 self.assertEqual(o['state'],expected)
                 self.assertFalse(o['liveness_verified'])
+
+    def test_authenticated_process_separate_from_report(self):
+        from monitor import engine_observation
+        s=dict(state='fresh',halted=False,error_present=False,paused=False,checkpoint_state='checksum_ok',timestamp=1000,age_seconds=1,snapshot_consistency='verified',checkpoint_match=True)
+        b=dict(mode='offline_paper',live_trading=False,paused=False,halted=False,worker_alive=True,shutdown_requested=False,error_present=False,cycle_in_progress=False,cycle_elapsed_ms=None,last_cycle_age_ms=1000,last_cycle_duration_ms=25,interval_ms=5000)
+        for changes,expected in [({},'responding'),({'worker_alive':False},'worker_stopped'),({'shutdown_requested':True},'shutdown_requested'),({'halted':True},'risk_halted'),({'archive_ok':False},'archive_unavailable'),({'error_present':True},'worker_error'),({'last_cycle_age_ms':None,'last_cycle_duration_ms':None},'awaiting_first_cycle'),({'paused':True},'report_disagreement'),({'worker_alive':'true'},'invalid_bridge'),({'cycle_in_progress':True},'invalid_bridge'),({'interval_ms':True},'invalid_bridge')]:
+            with self.subTest(expected=expected):
+                o=engine_observation(s,{**b,**changes})
+                self.assertEqual(o['process_state'],expected)
+                self.assertEqual(o['report_state'],'recent_report')
+                self.assertEqual(o['liveness_verified'],expected!='invalid_bridge')
+        self.assertEqual(engine_observation(s,None,'bridge_unconfirmed')['process_state'],'bridge_unconfirmed')
+        self.assertEqual(engine_observation({**s,'state':'stale'},b)['report_state'],'stale')

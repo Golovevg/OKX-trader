@@ -197,3 +197,31 @@ class ConsoleTests(unittest.TestCase):
   self.assertTrue(self.r.runtime.risk.halted)
   self.assertEqual(self.r.error,'OSError')
   with self.assertRaises(ValueError): self.r.action('start')
+
+ def test_worker_progress_observed_independently_of_control_reports(self):
+  from threading import Event
+  from unittest.mock import patch
+  started=Event(); release=Event()
+  def cycle():
+   started.set()
+   if not release.wait(5): raise RuntimeError('test timeout')
+   self.r.stop_requested.set()
+  before=self.r.control_state()
+  self.assertFalse(before['worker_alive'])
+  self.assertIsNone(before['last_cycle_age_ms'])
+  with patch.object(self.r,'step',side_effect=cycle):
+   self.r.start_worker()
+   try:
+    self.assertTrue(started.wait(2))
+    state=self.r.control_state()
+    self.assertTrue(state['worker_alive'])
+    self.assertTrue(state['cycle_in_progress'])
+    self.assertIsNotNone(state['cycle_elapsed_ms'])
+    self.assertIsNone(state['last_cycle_age_ms'])
+   finally:
+    release.set(); self.r.worker_thread.join(6)
+  after=self.r.control_state()
+  self.assertFalse(after['worker_alive'])
+  self.assertFalse(after['cycle_in_progress'])
+  self.assertIsNotNone(after['last_cycle_duration_ms'])
+  self.assertIsNotNone(after['last_cycle_age_ms'])
