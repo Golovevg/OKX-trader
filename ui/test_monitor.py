@@ -61,8 +61,8 @@ class MonitorTests(unittest.TestCase):
 
     def test_observation_consistency_and_checkpoint(self):
         from monitor import engine_observation
-        s=dict(state='fresh',halted=False,error_present=False,paused=False,checkpoint_state='checksum_ok',timestamp=1000,age_seconds=1,snapshot_consistency='verified')
-        for changes,expected in [({},'recent_report'),({'paused':True},'paused'),({'snapshot_consistency':'legacy_unverified'},'unverified_report'),({'checkpoint_state':'unknown'},'checkpoint_unavailable'),({'checkpoint_state':'invalid'},'invalid'),({'halted':True,'snapshot_consistency':'legacy_unverified'},'halted'),({'state':'stale'},'stale')]:
+        s=dict(state='fresh',halted=False,error_present=False,paused=False,checkpoint_state='checksum_ok',timestamp=1000,age_seconds=1,snapshot_consistency='verified',checkpoint_match=True)
+        for changes,expected in [({},'recent_report'),({'paused':True},'paused'),({'snapshot_consistency':'legacy_unverified'},'unverified_report'),({'checkpoint_match':None},'unverified_report'),({'checkpoint_match':False},'checkpoint_mismatch'),({'checkpoint_state':'unknown'},'checkpoint_unavailable'),({'checkpoint_state':'invalid'},'invalid'),({'halted':True,'snapshot_consistency':'legacy_unverified'},'halted'),({'state':'stale'},'stale')]:
             with self.subTest(expected=expected):
                 o=engine_observation({**s,**changes})
                 self.assertEqual(o['state'],expected)
