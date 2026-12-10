@@ -21,7 +21,7 @@ def metrics(payload):
     return dict(comparison_scope=key,validation_start=r["folds"][0]["test_start"] if r["folds"] else None,
                 validation_end=r["folds"][-1]["test_end_exclusive"] if r["folds"] else None,
                 return_pct=str(100*(D(str(r["final"]))/D(str(r["initial"]))-1)),
-                trade_count=len(trades),profit_factor=str(wins/loss) if loss else None,
+                trade_count=len(trades),sample_sufficient=len(trades)>=200,profit_factor=str(wins/loss) if loss else None,
                 profit_factor_state="finite" if loss else "no_losses" if wins else "no_trades_or_flat",
                 win_rate=str(D(sum(v>0 for v in nets))/len(nets)) if nets else None,
                 fees=str(sum((D(str(f["out_of_sample"]["fees"])) for f in r["folds"] if f["out_of_sample"] is not None),D(0))),
@@ -35,7 +35,8 @@ def comparison():
         if j["status"]!="completed" or not s or not s.get("comparison_scope"):continue
         row={k:s.get(k) for k in ("comparison_scope","validation_start","validation_end","return_pct","max_dd","sharpe","trade_count","profit_factor","profit_factor_state","win_rate","fees","selection","halted","drawdown_limit")}
         row.update(id=j["id"],experiment_id=j["experiment_id"],instruments=j["instruments"],risk_pct=j["risk_pct"])
-        row["eligible"]=not row["halted"] and D(row["max_dd"])<=D(row["drawdown_limit"]) and D(row["return_pct"])>0 and row["trade_count"]>0
+        row["sample_sufficient"]=row["trade_count"]>=200
+        row["eligible"]=row["sample_sufficient"] and not row["halted"] and D(row["max_dd"])<=D(row["drawdown_limit"]) and D(row["return_pct"])>0 and row["sharpe"] is not None and row["sharpe"]>=1 and row["profit_factor"] is not None and D(row["profit_factor"])>=D("1.5")
         out.append(row)
     groups={}
     for row in out:groups.setdefault(row["comparison_scope"],[]).append(row)

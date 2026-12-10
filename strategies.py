@@ -11,6 +11,13 @@ class Signal:
     stop_distance: float | None
 
 
+def required_bars(strategy, *, fast=50, slow=200, entry=20, exit=10, lookback=60, atr_n=14, atr_mult=2.0):
+    """Minimum closed bars required before a target can be interpreted."""
+    if strategy not in ('donchian','ema_trend','pullback','momentum'):raise ValueError('unknown strategy')
+    if not all(type(x) is int and x>0 for x in (fast,slow,entry,exit,lookback,atr_n)) or fast>=slow or exit>entry or not isfinite(atr_mult) or atr_mult<=0:raise ValueError('invalid parameters')
+    return max(atr_n,{'donchian':entry+1,'ema_trend':slow,'pullback':max(slow,exit+1),'momentum':lookback+1}[strategy])
+
+
 def signals(rows, strategy, *, fast=50, slow=200, entry=20, exit=10, lookback=60, atr_n=14, atr_mult=2.0):
     if strategy not in ('donchian','ema_trend','pullback','momentum'):
         raise ValueError('unknown strategy')

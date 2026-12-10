@@ -1,7 +1,7 @@
 """Offline closed-bar scanner. Explicit quote events; no exchange access."""
 from dataclasses import dataclass, field
 from decimal import Decimal as D
-from strategies import signals
+from strategies import signals,required_bars
 from risk_engine import Request
 from execution_sim import positive
 
@@ -32,6 +32,7 @@ class Scanner:
         self.seen = set()
         self.audit = []
         keys = [(r.instrument,r.strategy,r.interval_ms) for r in self.rules]
+        self.minimum={(r.instrument,r.strategy,r.interval_ms):required_bars(r.strategy,**r.parameters) for r in self.rules}
         if len(set(keys)) != len(keys) or any(type(r.interval_ms) is not int or r.interval_ms <= 0 or not positive(r.reward) for r in self.rules):
             raise ValueError('invalid rules')
 
@@ -46,7 +47,7 @@ class Scanner:
             if not 0 <= now-q.timestamp <= self.runtime.risk.limits.max_age_ms or not positive(q.bid) or not positive(q.ask) or q.bid > q.ask: continue
             # Bar timestamp is opening time; never inspect a future/unclosed bar.
             closed = [x for x in rows if int(x[0])+r.interval_ms <= now]
-            if not closed: continue
+            if len(closed)<self.minimum[(r.instrument,r.strategy,r.interval_ms)]:continue
             s = signals(closed,r.strategy,**r.parameters)[-1]
             end = s.ts+r.interval_ms
             if not end <= q.timestamp or now-end >= r.interval_ms: continue

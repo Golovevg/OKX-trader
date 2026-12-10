@@ -75,4 +75,9 @@ def run(histories, candidates, *, train, test, warmup, holdout_start, min_trades
         done+=1
         folds.append(dict(train_start=grid[a-train],test_start=grid[a],test_end_exclusive=grid[a+test-1]+step,scores=scores,selected=best['index'] if result is not None else None,out_of_sample=result))
     if progress:progress(total,total,'saving')
-    return dict(mode='compounded_portfolio_folds',final=capital,peak=peak,max_dd=dd,halted=halted,equity=curve,sharpe=daily_sharpe(curve,initial),conditional_costs=True,holdout_start=holdout_start,initial=initial,folds=folds)
+    trades=[t for f in folds if f['out_of_sample'] is not None for t in f['out_of_sample']['trades']]
+    wins=sum((t['net'] for t in trades if t['net']>0),D(0))
+    loss=-sum((t['net'] for t in trades if t['net']<0),D(0))
+    sharpe=daily_sharpe(curve,initial)
+    qualification=bool(len(trades)>=200 and loss>0 and wins/loss>=D('1.5') and sharpe is not None and sharpe>=1 and capital>initial and not halted and dd<=limits.drawdown)
+    return dict(validation_trade_count=len(trades),validation_sample_sufficient=len(trades)>=200,validation_qualified=qualification,validation_profit_factor=wins/loss if loss else None,mode='compounded_portfolio_folds',final=capital,peak=peak,max_dd=dd,halted=halted,equity=curve,sharpe=daily_sharpe(curve,initial),conditional_costs=True,holdout_start=holdout_start,initial=initial,folds=folds)

@@ -50,7 +50,8 @@ class PaperCycle:
                     if not rows: raise ValueError('empty history')
                     start=int(rows[0][0]); end=int(rows[-1][0])+interval
                     if end>self.clock() or not validate(rows,bar,start,end)['complete']: raise ValueError('invalid history')
-                    if len(rows)<2: raise ValueError('insufficient history')
+                    required=max(self.scanner.minimum[(r.instrument,r.strategy,r.interval_ms)] for r in self.rules if r.instrument==i and r.interval_ms==interval)
+                    if len(rows)<required: raise ValueError('insufficient strategy history')
                     histories[i,interval]=rows
                 now=self.clock()
                 if any(not 0<=now-q.timestamp<=self.runtime.risk.limits.max_age_ms for q in quotes.values()): raise ValueError('stale quote')
