@@ -32,23 +32,37 @@ class RuntimeTelemetry:
     WINDOW=256
     def __init__(self):
         self.lock=RLock(); self.samples=deque(maxlen=self.WINDOW)
-        self.successes=0; self.failures=0; self.last_ms=None; self.process=None
-    def checkpoint(self,started_ns,success):
+        self.successes=0; self.failures=0; self.last_ms=None; self.process=None; self.checkpoint_bytes=None
+    def checkpoint(self,started_ns,success,size=None):
         duration=(time.monotonic_ns()-started_ns)/1_000_000
         with self.lock:
             self.last_ms=duration
-            if success: self.successes+=1; self.samples.append(duration)
+            if success:
+                self.successes+=1; self.samples.append(duration)
+                self.checkpoint_bytes=size
             else: self.failures+=1
     def sample(self):
         try: measured=process_metrics()
         except (OSError,ValueError,OverflowError): return
-        with self.lock: self.process=(time.monotonic(),measured)
+        now=time.monotonic()
+        measured.update(cpu_percent_one_core=None,write_bytes_per_second=None)
+        with self.lock:
+            if self.process is not None:
+                previous,old=self.process
+                elapsed=now-previous
+                if elapsed>0:
+                    cpu=measured['cpu_seconds']-old['cpu_seconds']
+                    if cpu>=0: measured['cpu_percent_one_core']=100*cpu/elapsed
+                    if measured['write_bytes'] is not None and old['write_bytes'] is not None:
+                        written=measured['write_bytes']-old['write_bytes']
+                        if written>=0: measured['write_bytes_per_second']=written/elapsed
+            self.process=(now,measured)
     def snapshot(self):
         with self.lock:
             ordered=sorted(self.samples)
             p95=ordered[(95*len(ordered)+99)//100-1] if ordered else None
             stamp,process=self.process if self.process is not None else (None,None)
             return dict(window=self.WINDOW,checkpoint_successes=self.successes,checkpoint_failures=self.failures,
-                        checkpoint_samples=len(ordered),checkpoint_last_ms=self.last_ms,checkpoint_p95_ms=p95,
+                        checkpoint_samples=len(ordered),checkpoint_last_ms=self.last_ms,checkpoint_p95_ms=p95,checkpoint_bytes=self.checkpoint_bytes,
                         process_sample_age_ms=None if stamp is None else int((time.monotonic()-stamp)*1000),
                         process=None if process is None else dict(process))

@@ -225,3 +225,15 @@ class ConsoleTests(unittest.TestCase):
   self.assertFalse(after['cycle_in_progress'])
   self.assertIsNotNone(after['last_cycle_duration_ms'])
   self.assertIsNotNone(after['last_cycle_age_ms'])
+
+ def test_checkpoint_telemetry_matches_saved_size_and_keeps_failures_visible(self):
+  from unittest.mock import patch
+  r=self.r.runtime
+  before=r.telemetry.snapshot()
+  r.persist()
+  after=r.telemetry.snapshot()
+  self.assertEqual(after['checkpoint_successes'],before['checkpoint_successes']+1)
+  self.assertEqual(after['checkpoint_bytes'],r.path.stat().st_size)
+  with patch.object(r,'_persist',side_effect=OSError('disk')):
+   with self.assertRaises(OSError): r.persist()
+  self.assertEqual(r.telemetry.snapshot()['checkpoint_failures'],before['checkpoint_failures']+1)

@@ -80,3 +80,13 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(o['liveness_verified'],expected!='invalid_bridge')
         self.assertEqual(engine_observation(s,None,'bridge_unconfirmed')['process_state'],'bridge_unconfirmed')
         self.assertEqual(engine_observation({**s,'state':'stale'},b)['report_state'],'stale')
+
+    def test_performance_validation_does_not_invent_unavailable_metrics(self):
+        from monitor import validated_performance
+        p=dict(window=256,checkpoint_successes=3,checkpoint_failures=1,checkpoint_samples=3,checkpoint_p95_ms=2.5,checkpoint_bytes=1234,process_sample_age_ms=100,process=dict(cpu_seconds=2.0,peak_rss_bytes=20000000,rss_bytes=None,write_bytes=None,output_blocks=10,cpu_percent_one_core=None,write_bytes_per_second=None))
+        v=validated_performance(p)
+        self.assertIsNone(v['process']['rss_bytes'])
+        self.assertIsNone(v['process']['write_bytes'])
+        self.assertEqual(v['checkpoint_bytes'],1234)
+        for changes in ({'checkpoint_samples':4},{'checkpoint_p95_ms':float('nan')},{'checkpoint_bytes':True},{'process':dict(cpu_seconds=-1)},{'process':dict(cpu_seconds=10**1000)}):
+            self.assertIsNone(validated_performance({**p,**changes}))

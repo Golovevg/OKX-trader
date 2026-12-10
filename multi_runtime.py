@@ -14,7 +14,7 @@ class MultiRuntime(ContinuousRuntime):
         if type(max_positions) is not int or max_positions<1: raise ValueError('max_positions')
         self.path=Path(path); self.store=store; self.lock=RLock(); self.max_positions=max_positions
         self.risk=RiskEngine(limits); self.sim=ExecutionSimulator(); self.ledger=Ledger(capital)
-        self.telemetry=RuntimeTelemetry()
+        self.telemetry=RuntimeTelemetry(); self._checkpoint_bytes=None
         self.cash_events={}; self._pending_cash={}; self._cash_total=D(0); self.meta={}; self.marks={}; self.peak=capital; self.recovered=False
         self.history=History(self.path); self._history_head=None; self._saved_fills=0; self._saved_orders=0
         backup=self.path.with_name(self.path.name+'.bak')
@@ -106,7 +106,7 @@ class MultiRuntime(ContinuousRuntime):
             digest=self._persist(clean_shutdown=clean_shutdown)
             success=True
             return digest
-        finally: self.telemetry.checkpoint(started,success)
+        finally: self.telemetry.checkpoint(started,success,self._checkpoint_bytes)
     def _persist(self,*,clean_shutdown=False):
         if clean_shutdown and (self.store.status().get('paused') is not True or self.risk.halted or self.sim.halted or self.meta or self.marks or self.risk.pending or any(p.quantity for p in self.ledger.positions.values()) or self.sim.active or not self.healthy_account()):
             raise ValueError('clean shutdown requires paused flat healthy engine')
@@ -136,11 +136,13 @@ class MultiRuntime(ContinuousRuntime):
                     if not backup.exists() or backup.read_bytes()!=old:
                         atomic_write(backup,old)
                     self._history_committed(head)
+                    self._checkpoint_bytes=len(old)
                     return envelope['sha256']
                 atomic_write(backup,old)
             data,digest=checksummed(s)
             atomic_write(self.path,data)
             self._history_committed(head)
+            self._checkpoint_bytes=len(data)
             return digest
         except Exception:
             self.sim.halt(); self.risk.halted=True; raise

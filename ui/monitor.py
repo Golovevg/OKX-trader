@@ -77,15 +77,19 @@ def validated_performance(p):
     if not isinstance(p,dict): return None
     counts=('window','checkpoint_successes','checkpoint_failures','checkpoint_samples')
     if any(type(p.get(k)) is not int or p[k]<0 for k in counts) or p['window']<1 or p['checkpoint_samples']>min(p['window'],p['checkpoint_successes']): return None
-    def nonnegative(v): return type(v) in (int,float) and isfinite(v) and v>=0
+    def nonnegative(v): return type(v) in (int,float) and 0<=v<=1e18 and isfinite(v)
     durations=('checkpoint_last_ms','checkpoint_p95_ms','process_sample_age_ms')
+    size=p.get('checkpoint_bytes')
+    if size is not None and (type(size) is not int or size<0): return None
     if any(p.get(k) is not None and not nonnegative(p[k]) for k in durations): return None
     proc=p.get('process')
     if proc is not None:
         fields=('cpu_seconds','peak_rss_bytes','rss_bytes','write_bytes','output_blocks')
         if not isinstance(proc,dict) or not nonnegative(proc.get('cpu_seconds')) or any(proc.get(k) is not None and (type(proc[k]) is not int or proc[k]<0) for k in fields[1:]): return None
-        proc={k:proc.get(k) for k in fields}
-    return {**{k:p[k] for k in counts},**{k:p.get(k) for k in durations},'process':proc}
+        rates=('cpu_percent_one_core','write_bytes_per_second')
+        if any(proc.get(k) is not None and not nonnegative(proc[k]) for k in rates): return None
+        proc={k:proc.get(k) for k in (*fields,*rates)}
+    return {**{k:p[k] for k in counts},**{k:p.get(k) for k in durations},'checkpoint_bytes':size,'process':proc}
 
 def engine_observation(s,bridge=None,probe_state='not_configured'):
     # A persisted observation is not a process liveness or exchange check.
