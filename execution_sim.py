@@ -29,7 +29,7 @@ class ExecutionSimulator:
     def __init__(self, fee=D('.0005'), latency_ms=0):
         if not isinstance(fee,D) or not fee.is_finite() or not 0<=fee<1 or type(latency_ms) is not int or latency_ms<0:
             raise ValueError('invalid settings')
-        self.fee=fee; self.latency=latency_ms; self.orders={}; self.fills=[]; self.last={}; self.halted=False
+        self.fee=fee; self.latency=latency_ms; self.orders={}; self.active=set(); self.fills=[]; self.last={}; self.halted=False
 
     def submit(self, order):
         if self.halted: raise RuntimeError('halted')
@@ -37,16 +37,18 @@ class ExecutionSimulator:
             raise ValueError('invalid order')
         if order.submitted_ms < self.last.get(order.instrument,-1): raise ValueError('stale submission')
         self.orders[order.id]=order
+        self.active.add(order.id)
 
     def cancel(self, order_id):
         o=self.orders[order_id]
         if o.status in ('open','partial'):
             self.orders[order_id]=replace(o,status='cancelled')
+        self.active.discard(order_id)
         return self.orders[order_id]
 
     def halt(self):
         self.halted=True
-        for key in list(self.orders): self.cancel(key)
+        for key in list(self.active): self.cancel(key)
 
     def tick(self, instrument, timestamp_ms, bid, ask, available):
         # Legacy single-level scenario retains its shared conservative budget.
@@ -69,7 +71,7 @@ class ExecutionSimulator:
         self.last[instrument]=timestamp_ms
         if self.halted: return []
         result=[]
-        for o in sorted(self.orders.values(),key=lambda o:(o.submitted_ms,o.id)):
+        for o in sorted((self.orders[k] for k in self.active),key=lambda o:(o.submitted_ms,o.id)):
             if o.instrument!=instrument or o.status not in ('open','partial') or timestamp_ms<=o.submitted_ms or timestamp_ms<o.submitted_ms+self.latency: continue
             price=ask if o.side==1 else bid
             if book is None:
@@ -92,4 +94,5 @@ class ExecutionSimulator:
             result.append(fill); self.fills.append(fill)
             total=o.filled+qty
             self.orders[o.id]=replace(o,filled=total,status='filled' if total==o.quantity else 'partial')
+            if total==o.quantity: self.active.discard(o.id)
         return result
