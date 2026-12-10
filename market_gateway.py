@@ -49,6 +49,9 @@ class Gateway:
             ADAPTERS[market].validate(i)
         except (ValueError,TypeError,ArithmeticError):return Decision(False,"invalid_market_parameters")
         return self.capital.reserve(i,snapshot,now,expected_policy=self.plan.policy,expected_plan_token=self.token)
+    def prepare_offline(self,ident,now):
+        if self.plan is None:raise ValueError('Plan not configured')
+        return self.capital.prepare_offline(ident,now=now)
     def halt(self):self.capital.halt()
     def status(self):
         return {"plan_configured":self.plan is not None,"capital":self.capital.status(),"trading_enabled":False,"network_enabled":False}

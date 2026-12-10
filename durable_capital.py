@@ -11,6 +11,7 @@ from market_coordinator import Coordinator,CapitalPolicy
 from market_adapters import Market
 from risk_engine import Limits,Exposure,Decision,valid
 from order_lifecycle import OrderLedger
+from offline_order_plan import OrderPlan,build
 
 def encode(o):
     return json.dumps(o,sort_keys=True,separators=(",",":"),default=str,allow_nan=False)
@@ -87,12 +88,31 @@ class DurableCapital:
             if not d.accepted:return d
             # Reserve and immutable offline intent in the same SQLite transaction.
             spec=intent.instrument
-            payload={"instId":spec.symbol,"market":spec.market.value,"side":"buy" if intent.side==1 else "sell","sz":str(d.lots),"price":str(intent.price),"stop":str(intent.stop),"leverage":str(spec.leverage),"offline":True}
+            payload={"instId":spec.symbol,"market":spec.market.value,"side":"buy" if intent.side==1 else "sell","sz":str(d.lots),"price":str(intent.price),"stop":str(intent.stop),"leverage":str(spec.leverage),"offline":True,"quote_ms":intent.quote_ms,"expires_ms":spec.expires_ms}
             client_id=hashlib.sha256(intent.id.encode()).hexdigest()[:32]
+            try:
+                payload["order_plan"]=build(OrderPlan(spec,client_id,intent.side,d.lots,intent.price,"entry"),now)
+            except (ValueError,TypeError,ArithmeticError):
+                return Decision(False,"invalid_order_plan")
             import time
             c.execute("INSERT INTO intents VALUES (?,?,?,?,?)",(intent.id,client_id,encode(payload),"recorded_offline",time.time()))
             c.execute("INSERT INTO capital_reservations VALUES (?,?,?,?,?)",(intent.id,spec.market.value,encode(asdict(co.risk.pending[intent.id])),str(d.lots),"held"))
             return d
+    def prepare_offline(self,ident,*,now):
+        """Atomically consume a held, validated synthetic plan; never send it."""
+        with self.transaction() as c:
+            if self.storage_fault or c.execute("SELECT halted FROM capital_state").fetchone()[0]:raise ValueError("Capital halted")
+            row=c.execute("SELECT i.payload,i.client_id,r.lots,r.state FROM intents i JOIN capital_reservations r ON i.id=r.id WHERE i.id=?",(ident,)).fetchone()
+            if not row or row[3]!="held":raise ValueError("Held reservation required")
+            payload=json.loads(row[0]);plan=payload.get("order_plan")
+            if not plan or payload.get("offline") is not True or plan.get("exchange_submission_enabled") is not False or plan["client_id"]!=row[1] or D(plan["lots"])!=D(row[2]):raise ValueError("Unverified offline plan")
+            if type(now) is not int or now<0:raise ValueError("Invalid clock")
+            if now<payload["quote_ms"] or now-payload["quote_ms"]>self.limits.max_age_ms:raise ValueError("Stale offline plan")
+            if payload["expires_ms"] is not None and now>=payload["expires_ms"]:raise ValueError("Expired instrument")
+            if c.execute("SELECT 1 FROM order_state WHERE id=?",(ident,)).fetchone():raise ValueError("Intent already consumed")
+            c.execute("INSERT INTO order_state VALUES (?,?,?,?,?)",(ident,"unknown",None,"0",0))
+            self.ledger._event(c,ident,"unknown")
+            return plan
     def release_cancelled(self,ident):
         """Only observed zero-fill terminal cancellation releases capital.
         Partial/full fills require position and cash reconciliation, not implemented.
