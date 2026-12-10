@@ -5,6 +5,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import os
 import json
+import subprocess
+import sys
+import threading
+import socket
 from urllib.request import Request as URLRequest, build_opener, ProxyHandler, HTTPRedirectHandler
 from urllib.error import HTTPError
 from strategy_catalog import catalog
@@ -23,6 +27,8 @@ from pydantic import BaseModel, Field
 from typing import Literal
 
 ROOT = Path(__file__).resolve().parent
+launch_lock=threading.Lock()
+managed_process=None
 app = FastAPI(title="OKX-trader UI", docs_url=None, redoc_url=None, openapi_url=None)
 
 @app.get("/api/health")
@@ -108,13 +114,43 @@ def paper_bridge(action=None,payload=None):
     except (OSError,ValueError,TypeError,AttributeError):
         raise HTTPException(503,"Paper state unconfirmed") from None
 
+def launch_paper():
+    """Opt-in native deployment only. Paths come from operator environment, never HTTP."""
+    global managed_process
+    with launch_lock:
+        if os.getenv("OKX_PAPER_MANAGED")!="1" or len(os.getenv("OKX_PAPER_BRIDGE_TOKEN",""))<32:
+            raise HTTPException(503,"Managed paper launch not configured")
+        if managed_process is not None and managed_process.poll() is None:
+            raise HTTPException(409,"Managed process already running")
+        try:
+            port=int(os.getenv("OKX_PAPER_BRIDGE_PORT","8765"))
+            if not 1<=port<=65535: raise ValueError("port")
+            with socket.socket() as sock:
+                sock.settimeout(.5)
+                if sock.connect_ex(("127.0.0.1",port))==0:
+                    raise HTTPException(409,"Paper port already occupied")
+            root=ROOT.parent
+            script=root/"paper_dashboard.py"
+            config=Path(os.environ["OKX_PAPER_CONFIG"]).resolve(strict=True)
+            directory=Path(os.environ["OKX_PAPER_READ_DIR"]).resolve(strict=True)
+            if not script.is_file() or not config.is_file() or not directory.is_dir():
+                raise ValueError("invalid native deployment")
+            with (directory/"engine.log").open("ab") as log:
+                managed_process=subprocess.Popen([sys.executable,str(script),"--config",str(config),"--directory",str(directory),"--port",str(port)],cwd=root,stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
+            return {"mode":"offline_paper","launch_requested":True,"available":False,"live_trading":False}
+        except (OSError,ValueError,KeyError):
+            raise HTTPException(503,"Paper launch not confirmed") from None
+
 @app.get("/api/engine/{mode}/control")
 def engine_control_status(mode:Literal["paper","demo","live"]):
     if mode!="paper": return {"mode":mode,"available":False,"reason":"execution_adapter_not_integrated","paused":None,"halted":None,"live_trading":False}
-    return {**paper_bridge(),"available":True}
+    try: return {**paper_bridge(),"available":True,"launch_supported":False}
+    except HTTPException as exc:
+        if exc.status_code!=503: raise
+        return {"mode":"offline_paper","available":False,"paused":None,"halted":None,"live_trading":False,"launch_supported":os.getenv("OKX_PAPER_MANAGED")=="1"}
 
 @app.post("/api/engine/{mode}/control/{action}")
-def engine_control(mode:Literal["paper","demo","live"],action:Literal["start","pause","emergency","apply","shutdown"],request:Request):
+def engine_control(mode:Literal["paper","demo","live"],action:Literal["start","pause","emergency","apply","shutdown","launch"],request:Request):
     if mode!="paper": raise HTTPException(409,"Execution adapter not integrated")
     return paper_control(action,request)
 
@@ -123,11 +159,12 @@ def paper_control_status():
     return paper_bridge()
 
 @app.post("/api/paper/control/{action}")
-def paper_control(action:Literal["start","pause","emergency","apply","shutdown"],request:Request):
+def paper_control(action:Literal["start","pause","emergency","apply","shutdown","launch"],request:Request):
     # No cross-origin or remote control; native loopback deployment only.
     host=request.headers.get("host","")
     if host.split(":")[0] not in ("127.0.0.1","localhost") or request.headers.get("origin")!="http://"+host or request.headers.get("x-paper-control")!="1":
         raise HTTPException(403,"Local same-origin control required")
+    if action=="launch": return launch_paper()
     if action=="apply":
         saved=load_trading_config()
         if not saved["allocation_complete"] or saved["draft"]["mode"]!="paper": raise HTTPException(409,"Complete saved paper configuration required")
