@@ -1,0 +1,42 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from monitor import history, START, END, EXPECTED
+
+class MonitorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.root=Path(self.temp.name)
+        self.stem=self.root/"BTC-USDT-SWAP_5m"
+    def tearDown(self):
+        self.temp.cleanup()
+    def test_unknown(self):
+        h=history(self.root)
+        self.assertEqual(len(h["items"]),14)
+        self.assertEqual(h["expected_rows"],2943360)
+        self.assertEqual(h["known_instruments"],0)
+        self.assertIsNone(h["items"][0]["rows"])
+    def checkpoint(self,inst="BTC-USDT-SWAP"):
+        with sqlite3.connect(str(self.stem)+".csv.sqlite") as c:
+            c.execute("CREATE TABLE state (id TEXT,cursor INTEGER)")
+            c.execute("CREATE TABLE candles (ts INTEGER PRIMARY KEY,row TEXT)")
+            c.execute("INSERT INTO state VALUES (?,?)",(json.dumps([inst,"5m",START,END]),END))
+            c.execute("INSERT INTO candles VALUES (?,?)",(START,"[]"))
+    def test_checkpoint(self):
+        self.checkpoint()
+        h=history(self.root)
+        self.assertEqual(h["observed_rows"],1)
+        self.assertEqual(h["known_instruments"],1)
+        self.assertEqual(h["items"][0]["state"],"checkpoint")
+    def test_wrong_identity(self):
+        self.checkpoint("ETH-USDT-SWAP")
+        self.assertEqual(history(self.root)["items"][0]["state"],"invalid")
+    def test_quality(self):
+        Path(str(self.stem)+".quality.json").write_text(json.dumps(dict(instrument="BTC-USDT-SWAP",bar="5m",start=START,end=END,rows=EXPECTED,expected=EXPECTED,missing=0,complete=True)))
+        Path(str(self.stem)+".csv").touch()
+        self.assertEqual(history(self.root)["reported_complete"],1)
+    def test_incomplete_export(self):
+        Path(str(self.stem)+".quality.json").write_text(json.dumps(dict(instrument="BTC-USDT-SWAP",bar="5m",start=START,end=END,rows=EXPECTED,expected=EXPECTED,missing=0,complete=True)))
+        self.assertEqual(history(self.root)["reported_complete"],0)

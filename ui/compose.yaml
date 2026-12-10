@@ -5,7 +5,7 @@ services:
     build:
       context: ..
       dockerfile: ui/Dockerfile
-    image: okx-trader-ui:0.1.5
+    image: okx-trader-ui:0.1.6
     platform: linux/amd64
     init: true
     read_only: true
@@ -23,8 +23,15 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ../workspace/data/history_2y
+        target: /history-read
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       OKX_PAPER_READ_DIR: /paper-read
+      OKX_HISTORY_READ_DIR: /history-read
     restart: "no"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health',timeout=5).close()"]

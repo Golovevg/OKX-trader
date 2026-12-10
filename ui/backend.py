@@ -9,6 +9,7 @@ from combinations import Combination, save, list_saved
 from experiments import Experiment, save_experiment, experiments
 from portfolios import Portfolio, save_portfolio, portfolios
 from terminal import snapshot
+from monitor import monitor
 
 ROOT = Path(__file__).resolve().parent
 app = FastAPI(title="OKX-trader UI", docs_url=None, redoc_url=None, openapi_url=None)
@@ -27,7 +28,7 @@ def status():
         "data": {"state": "unknown"},
         "trading_enabled": False,
         "mode": "research",
-        "version": os.getenv("OKX_UI_VERSION", "0.1.5"),
+        "version": os.getenv("OKX_UI_VERSION", "0.1.6"),
     }
 
 @app.get("/api/strategies")
@@ -67,6 +68,10 @@ def create_portfolio(plan: Portfolio):
 @app.get("/api/terminal")
 def terminal():
     return snapshot()
+
+@app.get("/api/monitor")
+def monitoring():
+    return monitor()
 
 DIST = ROOT / "dist"
 if DIST.is_dir():
