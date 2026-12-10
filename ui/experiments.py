@@ -27,6 +27,7 @@ class Experiment(BaseModel):
     holdout_start: date = date(2026,1,1)
     method: Literal["single","grid","walk_forward","stress"] = "walk_forward"
     parameter_grid: dict[str,dict[str,dict[str,float]]] = Field(default_factory=dict)
+    joint_risk: bool = False
     capital: Annotated[float, Field(gt=0,le=1e9,allow_inf_nan=False)] = 100
     risks_pct: Annotated[list[Risk], Field(min_length=1,max_length=5)] = [0.25,0.5,1,1.5,2]
     max_leverage: Annotated[float,Field(ge=1,le=10,allow_inf_nan=False)] = 10
@@ -43,6 +44,8 @@ class Experiment(BaseModel):
                 raise ValueError("duplicate selection")
         if (self.strategy=="combination") != (self.combination_id is not None):
             raise ValueError("combination reference required only for combination")
+        if self.joint_risk and ("SPOT" in self.markets and "MARGIN" in self.markets):
+            raise ValueError("Joint scenario cannot double-count the same spot order book")
         if self.parameter_grid:
             if self.strategy=="combination" or self.method!="walk_forward":raise ValueError("Grid requires base-strategy walk-forward")
             expand(self.strategy,self.timeframes,self.parameter_grid)
