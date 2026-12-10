@@ -12,7 +12,7 @@ source .venv/bin/activate
 python -m unittest discover -v
 ```
 
-Use the release commit identified in the accompanying release manifest, not an arbitrary later main branch. For the ZIP distribution, unpack into a new directory and start with `bash setup_macos.sh`. Never mix it with loose historical backup files. Preserve existing local data and checkpoints separately. GitHub access requires authorization to the private repository. Install Python first if necessary; no sudo or paid API is required by the setup script.
+Use the release commit identified in the accompanying release manifest, not an arbitrary later main branch. For the ZIP distribution, unpack into a new directory and start with `bash setup_macos.sh`. Never mix it with loose historical backup files. Preserve existing local data and checkpoints separately. Verify repository access and the intended revision before installing. Install Python first if necessary; no sudo or paid API is required by the setup script.
 
 ## Public market history (on the Mac)
 
@@ -45,7 +45,22 @@ python paper_dashboard.py --config paper_config.json --directory paper_state --p
 
 Review the refreshed instrument values before running. Open http://127.0.0.1:8765 on the Mac. The initial state is paused; the service polls public quotes, and Start enables simulated entries only. The example uses 100 USDT, BTC/ETH linear swaps and 15-minute rules, with conservative leverage; it is not the complete seven-asset, five-timeframe configuration. Keep a single process per state directory. Do not delete a checkpoint to bypass a recovery halt. Emergency exits depend on valid subsequent quotes; network delays and gaps remain possible. Do not expose this service directly to the internet.
 
-The separate `paper_admin.py` interface requires a running PostgreSQL instance, `psycopg`, and a locally configured `PAPER_DATABASE_DSN`. Do not commit credentials. Real database integration and recovery acceptance remain outstanding. Telegram is an offline command router; the analyst uses local rules and a provider interface. Neither has a connected external service. The demo adapter builds and validates protocol messages offline and cannot transmit orders.
+The separate `paper_admin.py` interface requires a running PostgreSQL instance, `psycopg`, and a locally configured `PAPER_DATABASE_DSN`. Do not commit credentials. Real database integration and recovery acceptance remain outstanding. Telegram is an offline command router; the analyst uses local rules and a provider interface. Neither has a connected external service. The demo adapter builds and validates protocol messages offline; optional signed account observations are read-only and cannot transmit orders.
+
+## G1 stabilization branch: native UI control
+
+The stabilization branch adds opt-in local paper controls. These are not a production trading release. Bind the native UI to loopback only; do not expose it directly to the network. The Docker UI image is not a native paper process supervisor.
+
+From the repository root, install the UI requirements, build the UI using its package scripts, and configure both processes with the same locally generated bridge token (at least 32 characters, never committed). The native UI entrypoint is `python -m uvicorn backend:app --app-dir ui --host 127.0.0.1 --port 8080` with the repository root on PYTHONPATH. Operator environment:
+
+- `OKX_PAPER_MANAGED=1` enables managed launch (default disabled).
+- `OKX_PAPER_BRIDGE_TOKEN` authenticates the loopback bridge; `OKX_PAPER_BRIDGE_PORT` defaults to 8765.
+- `OKX_PAPER_CONFIG` points to a locally reviewed, verified paper config.
+- `OKX_PAPER_READ_DIR` points to the existing dedicated paper state directory.
+
+Launch does not enable entries. Start enables entries only in the paper simulator. Pause cancels outstanding simulated entry orders; Emergency requests protective exits on future valid quotes. Shutdown requires paused, flat state. An accepted shutdown request is not confirmation of process exit. Recovery remains fail-closed and requires reconciliation. Applied settings are limited to supported SWAP-only configurations; changing starting capital or allocating reserve is not supported.
+
+Optional demo account observations require `OKX_DEMO_READ_ENABLED=1` and separate read-only demo API credentials in `OKX_DEMO_API_KEY`, `OKX_DEMO_API_SECRET` and `OKX_DEMO_API_PASSPHRASE`. Use the correct official regional API host. These observations are not an atomic reconciliation, and no demo or live order transmission is enabled. Never use live credentials here.
 
 ## Release boundaries
 
