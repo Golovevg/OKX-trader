@@ -1,5 +1,5 @@
 """Local-only paper console; no private exchange endpoints. Single worker."""
-import argparse, json, secrets, threading, time, html
+import argparse, json, secrets, threading, time, html, os
 from decimal import Decimal as D
 from copy import deepcopy
 from pathlib import Path
@@ -37,6 +37,11 @@ class Console:
         if self.config.get('specifications_verified') is not True: raise ValueError('verify contract specifications before running')
         self.gate=Gate(); self.runtime=MultiRuntime(p/'state.json',self.gate,capital,self.config['max_positions']); self.runtime.risk.limits=limits
         self.cycle=PaperCycle(self.runtime,rules,specs,p/'report.json'); self.lock=threading.RLock(); self.report=None; self.error=None; self.token=secrets.token_urlsafe(32)
+        self.bridge_token=os.getenv('OKX_PAPER_BRIDGE_TOKEN')
+        if self.bridge_token is not None and len(self.bridge_token)<32: raise ValueError('bridge token too short')
+    def control_state(self):
+        with self.lock:
+            return dict(mode='offline_paper',paused=self.gate.paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,live_trading=False)
     def action(self,action):
         with self.lock:
             if action=='pause': self.gate.paused=True
@@ -79,15 +84,31 @@ def handler(console):
         def send(self,status,body,kind='text/html; charset=utf-8'):
             self.send_response(status); self.send_header('Content-Type',kind); self.send_header('Cache-Control','no-store'); self.send_header('Content-Security-Policy',"default-src 'none'; form-action 'self'; frame-ancestors 'none'"); self.end_headers(); self.wfile.write(body.encode())
         def valid_host(self): return self.headers.get('Host')==f'127.0.0.1:{self.server.server_port}'
+        def bridge_authorized(self):
+            token=console.bridge_token
+            return token is not None and secrets.compare_digest(self.headers.get('Authorization',''), 'Bearer '+token)
+        def bridge(self,action=None):
+            if not self.bridge_authorized(): return self.send(403,'Forbidden')
+            try:
+                with console.lock:
+                    if action is not None: console.action(action)
+                    result=console.control_state()
+            except ValueError: return self.send(409,'Rejected')
+            except Exception: return self.send(503,'Unconfirmed')
+            return self.send(200,json.dumps(result),'application/json')
         def do_GET(self):
             if not self.valid_host(): return self.send(403,'Forbidden')
+            if self.path=='/bridge/status': return self.bridge()
             if self.path!='/': return self.send(404,'Not found')
             s=console.snapshot(); esc=lambda x:html.escape(json.dumps(x,default=str,indent=2,ensure_ascii=False))
             buttons=''.join(f'<button name="action" value="{a}">{b}</button>' for a,b in [('start','Start entries'),('pause','Pause entries'),('emergency','Emergency: close on future quotes')])
             self.send(200,'<!doctype html><meta charset=utf-8><title>OKX Paper</title><h1>OKX Paper — simulation only</h1><form method=post><input type=hidden name=token value="'+console.token+'">'+buttons+'</form><p>Refresh page for current state. Configuration changes require restart and reconciliation.</p>'+''.join('<h2>'+html.escape(k)+'</h2><pre>'+esc(v)+'</pre>' for k,v in s.items()))
         def do_POST(self):
             from urllib.parse import parse_qs
-            if not self.valid_host() or self.path!='/': return self.send(403,'Forbidden')
+            if not self.valid_host(): return self.send(403,'Forbidden')
+            if self.path in ('/bridge/start','/bridge/pause','/bridge/emergency'):
+                return self.bridge(self.path.rsplit('/',1)[1])
+            if self.path!='/': return self.send(403,'Forbidden')
             try:
                 n=int(self.headers.get('Content-Length','0'))
                 if not 0<n<=4096: raise ValueError('length')
