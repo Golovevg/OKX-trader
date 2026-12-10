@@ -23,6 +23,8 @@ class FillLedger:
                 if p["side"] not in ("buy","sell") or decimal(p["fillSz"])<=0 or decimal(p["fillPx"])<=0 or int(p["ts"])<=0:raise ValueError("Invalid fill")
                 decimal(p["fee"])
                 encoded=json.dumps(p,sort_keys=True,separators=(",",":"))
+                duplicate=c.execute("SELECT payload FROM fills WHERE account=? AND json_extract(payload,'$.instId')=? AND json_extract(payload,'$.tradeId')=? AND bill_id<>?",(self.account,p["instId"],p["tradeId"],p["billId"])).fetchone()
+                if duplicate:raise ValueError("Duplicate trade identity")
                 old=c.execute("SELECT payload FROM fills WHERE account=? AND bill_id=?",(self.account,p["billId"])).fetchone()
                 if old:
                     if old[0]!=encoded:raise ValueError("Conflicting fill")

@@ -8,7 +8,7 @@ def recover(supervisor,client,session,protections=(),policy=None,*,fills=None):
         report=reconcile(supervisor.ledger,client)
         if fills is not None:
             account=reconcile_account(client,supervisor.ledger,fills,session=session)
-            report={**report,"account":account,"reconciled":False,"issues":sorted(set(report.get("issues",[])+account["issues"]))}
+            report={**report,"account":account,"reconciled":False,"issues":report.get("issues",[])+[{"reason":x} for x in account["issues"]]}
         return supervisor.inspect(session.status(),report,protections,policy)
     except Exception as exc:
         supervisor.latch("recovery_failed:"+type(exc).__name__)
