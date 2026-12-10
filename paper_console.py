@@ -1,5 +1,5 @@
 """Local-only paper console; no private exchange endpoints. Single worker."""
-import argparse, json, secrets, threading, time, html, os
+import argparse, json, secrets, threading, time, html, os, hashlib
 from decimal import Decimal as D
 from copy import deepcopy
 from dataclasses import replace
@@ -17,7 +17,9 @@ class Gate:
     def status(self): return dict(mode='research',paused=self.paused)
 
 def load(path):
-    c=json.loads(Path(path).read_text()); 
+    return load_config(json.loads(Path(path).read_text()))
+
+def load_config(c):
     if c['mode']!='offline_paper': raise ValueError('paper only')
     capital=D(c['capital']); limits=Limits(**{k:int(v) if k=='max_age_ms' else D(v) for k,v in c['limits'].items()}); RiskEngine(limits)
     if not capital.is_finite() or capital<=0 or type(c['max_positions']) is not int or c['max_positions']<1 or type(c['interval']) is not int or c['interval']<1: raise ValueError('configuration')
@@ -36,10 +38,18 @@ def load(path):
 class Console:
     def __init__(self,config,directory):
         self.config,capital,limits,specs,rules=load(config); p=Path(directory); p.mkdir(parents=True,exist_ok=True)
+        self.settings_path=p/'applied_config.json'
+        self.base_config_hash=hashlib.sha256(canonical(self.config)).hexdigest()
+        self.applied_revision=None
+        if self.settings_path.exists():
+            envelope=json.loads(self.settings_path.read_bytes()); saved=envelope['state']
+            if envelope['sha256']!=hashlib.sha256(canonical(saved)).hexdigest() or saved['base_config_hash']!=self.base_config_hash or type(saved['revision']) is not int or saved['revision']<1:
+                raise ValueError('invalid applied configuration checkpoint')
+            self.config,capital,limits,specs,rules=load_config(saved['config'])
+            self.applied_revision=saved['revision']
         if self.config.get('specifications_verified') is not True: raise ValueError('verify contract specifications before running')
         self.gate=Gate(); self.runtime=MultiRuntime(p/'state.json',self.gate,capital,self.config['max_positions']); self.runtime.risk.limits=limits
         self.cycle=PaperCycle(self.runtime,rules,specs,p/'report.json'); self.lock=threading.RLock(); self.report=None; self.error=None; self.token=secrets.token_urlsafe(32)
-        self.applied_revision=None
         self.bridge_token=os.getenv('OKX_PAPER_BRIDGE_TOKEN')
         if self.bridge_token is not None and len(self.bridge_token)<32: raise ValueError('bridge token too short')
     def control_state(self):
@@ -65,9 +75,13 @@ class Console:
             RiskEngine(limits)
             if self.runtime.account()['equity']<=self.runtime.peak*(1-limits.drawdown): raise ValueError('drawdown limit already breached')
             specs={k:replace(v,leverage=leverage) for k,v in self.cycle.specs.items()}
-            self.runtime.risk.limits=limits; self.cycle.specs=specs
-            self.config['limits'].update(risk=str(limits.risk),drawdown=str(limits.drawdown),leverage=str(leverage))
-            for v in self.config['instruments'].values(): v['leverage']=str(leverage)
+            config=deepcopy(self.config)
+            config['limits'].update(risk=str(limits.risk),drawdown=str(limits.drawdown),leverage=str(leverage))
+            for v in config['instruments'].values(): v['leverage']=str(leverage)
+            load_config(config)
+            saved=dict(base_config_hash=self.base_config_hash,revision=draft['revision'],config=config)
+            atomic_write(self.settings_path,canonical(dict(state=saved,sha256=hashlib.sha256(canonical(saved)).hexdigest())))
+            self.runtime.risk.limits=limits; self.cycle.specs=specs; self.config=config
             self.applied_revision=draft['revision']
             self.publish_control_observation()
             return self.control_state()
