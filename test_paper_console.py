@@ -129,3 +129,17 @@ class ConsoleTests(unittest.TestCase):
    self.r.step()
   self.assertFalse(path.exists())
   self.assertTrue(self.r.runtime.risk.halted)
+
+ def test_explicit_shutdown_can_restart_paused(self):
+  self.r.request_shutdown()
+  self.r.worker()
+  restored=Console(self.f,self.p/'state')
+  self.assertTrue(restored.gate.paused)
+  self.assertFalse(restored.runtime.risk.halted)
+  self.assertFalse(restored.runtime.ready())
+ def test_emergency_shutdown_cannot_clear_halt(self):
+  self.r.action('emergency')
+  self.r.request_shutdown()
+  self.r.worker()
+  restored=Console(self.f,self.p/'state')
+  self.assertTrue(restored.runtime.risk.halted)
