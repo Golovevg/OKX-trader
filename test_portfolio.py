@@ -50,7 +50,8 @@ class PortfolioTests(unittest.TestCase):
         s=case([100,100,105,106],[1,0,0,0])
         for row,volume in zip(s.rows,['1','.02','0','1']): row[6]=volume
         r=simulate_portfolio({'BTC':s},'5m')
-        self.assertEqual(r['trades'][0]['quantity'],D('.02'))
+        self.assertFalse(r['trades'])
+        self.assertEqual(r['exit_fills'][0]['quantity'],D('.02'))
         self.assertEqual(r['unclosed_positions'],{'BTC':D('.03')})
         self.assertEqual(r['final'],D('100.28'))
     def test_v3_zero_volume_and_lot_rounding(self):
@@ -68,5 +69,7 @@ class PortfolioTests(unittest.TestCase):
             s.rows[0][5]='1';s.rows[1][5]='.01';s.rows[2][5]='1'
             r=simulate_portfolio({'BTC':s},'5m')
             self.assertFalse(r['unclosed_positions'])
-            self.assertGreaterEqual(len(r['trades']),2)
+            self.assertEqual(len(r['trades']),1)
+            self.assertGreaterEqual(len(r['exit_fills']),2)
+            self.assertAlmostEqual(r['trades'][0]['net'],sum(t['net'] for t in r['exit_fills']),places=20)
             self.assertAlmostEqual(r['final']-100,sum(t['net'] for t in r['trades']),places=20)
