@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import socket
+import ipaddress
 from urllib.request import Request as URLRequest, build_opener, ProxyHandler, HTTPRedirectHandler
 from urllib.error import HTTPError
 from strategy_catalog import catalog
@@ -141,10 +142,16 @@ def launch_paper():
         except (OSError,ValueError,KeyError):
             raise HTTPException(503,"Paper launch not confirmed") from None
 
+def local_peer(request):
+    try:
+        return request.client is not None and ipaddress.ip_address(request.client.host).is_loopback
+    except (ValueError,TypeError):
+        return False
+
 @app.get("/api/engine/demo/account")
 def demo_account(request:Request):
     host=request.headers.get("host","")
-    if host.split(":")[0] not in ("127.0.0.1","localhost") or request.headers.get("x-paper-control")!="1" or request.headers.get("sec-fetch-site") not in (None,"same-origin"):
+    if not local_peer(request) or host.split(":")[0] not in ("127.0.0.1","localhost") or request.headers.get("x-paper-control")!="1" or request.headers.get("sec-fetch-site") not in (None,"same-origin"):
         raise HTTPException(403,"Local demo observation required")
     from demo_adapter import read_demo_account
     if os.getenv("OKX_DEMO_READ_ENABLED")!="1":
@@ -157,8 +164,9 @@ def demo_account(request:Request):
         raise HTTPException(503,"Demo account observation unavailable") from None
 
 @app.get("/api/engine/{mode}/control")
-def engine_control_status(mode:Literal["paper","demo","live"]):
+def engine_control_status(mode:Literal["paper","demo","live"],request:Request):
     if mode!="paper": return {"mode":mode,"available":False,"reason":"execution_adapter_not_integrated","paused":None,"halted":None,"live_trading":False}
+    if not local_peer(request): raise HTTPException(403,"Local paper observation required")
     try: return {**paper_bridge(),"available":True,"launch_supported":False}
     except HTTPException as exc:
         if exc.status_code!=503: raise
@@ -170,14 +178,15 @@ def engine_control(mode:Literal["paper","demo","live"],action:Literal["start","p
     return paper_control(action,request)
 
 @app.get("/api/paper/control")
-def paper_control_status():
+def paper_control_status(request:Request):
+    if not local_peer(request): raise HTTPException(403,"Local paper observation required")
     return paper_bridge()
 
 @app.post("/api/paper/control/{action}")
 def paper_control(action:Literal["start","pause","emergency","apply","shutdown","launch"],request:Request):
     # No cross-origin or remote control; native loopback deployment only.
     host=request.headers.get("host","")
-    if host.split(":")[0] not in ("127.0.0.1","localhost") or request.headers.get("origin")!="http://"+host or request.headers.get("x-paper-control")!="1":
+    if not local_peer(request) or host.split(":")[0] not in ("127.0.0.1","localhost") or request.headers.get("origin")!="http://"+host or request.headers.get("x-paper-control")!="1":
         raise HTTPException(403,"Local same-origin control required")
     if action=="launch": return launch_paper()
     if action=="apply":
