@@ -31,21 +31,25 @@ def simulate(rows, signals, bar, cfg, carry):
     for r,s,k in zip(rows,signals,carry):
         if s.ts!=int(r[0]) or s.target not in (-1,0,1) or (s.target and (s.stop_distance is None or not isfinite(s.stop_distance) or s.stop_distance<=0)): raise ValueError('invalid signal')
         if not isfinite(k) or (cfg.market=='margin' and k<0): raise ValueError('invalid carry')
-    cash=peak=cfg.initial; dd=0.; pos=None; halted=False; blocked=0; trades=[]; curve=[]
+    cash=peak=cfg.initial; dd=0.; pos=None; halted=False; blocked=0; trades=[]; exit_fills=[]; curve=[]
     fees=slip=fin=0.
     liquidity=0.; exit_pending=None
     def equity(price): return cash+(pos['q']*pos['d']*(price-pos['entry']) if pos else 0)
     def close(price,ts,reason):
         nonlocal cash,pos,fees,slip,liquidity,exit_pending
         p=pos; q=min(p['q'],liquidity)
-        exit_pending=reason
+        exit_pending=exit_pending or reason
         if q<=0: return
         fraction=q/p['q']; entry_fee=p['fee']*fraction; carry_cost=p['carry']*fraction
         fill=price*(1-p['d']*cfg.slippage); fee=q*fill*cfg.fee
         pnl=q*p['d']*(fill-p['entry']); cash+=pnl-fee; fees+=fee; slip+=q*abs(fill-price)
-        trades.append(dict(direction=p['d'],entry_ts=p['ts'],exit_ts=ts,entry=p['entry'],exit=fill,quantity=q,net=pnl-fee-entry_fee-carry_cost,reason=reason))
+        net=pnl-fee-entry_fee-carry_cost
+        exit_fills.append(dict(direction=p['d'],entry_ts=p['ts'],exit_ts=ts,entry=p['entry'],exit=fill,quantity=q,net=net,reason=exit_pending))
+        p['closed_qty']+=q; p['exit_value']+=q*fill; p['realized_net']+=net
         liquidity=max(0.,liquidity-q)
-        if q==p['q']: pos=None; exit_pending=None
+        if q==p['q']:
+            trades.append(dict(direction=p['d'],entry_ts=p['ts'],exit_ts=ts,entry=p['entry'],exit=p['exit_value']/p['closed_qty'],quantity=p['closed_qty'],net=p['realized_net'],reason=exit_pending))
+            pos=None; exit_pending=None
         else:
             p['q']-=q; p['fee']-=entry_fee; p['carry']-=carry_cost; p['borrow']*=1-fraction
     def mark(price):
@@ -76,12 +80,12 @@ def simulate(rows, signals, bar, cfg, carry):
                 if q>0:
                     liquidity=max(0.,liquidity-q)
                     fee=q*fill*cfg.fee; cash-=fee; fees+=fee; slip+=q*abs(fill-o)
-                    pos=dict(d=d,q=q,entry=fill,stop=stop,ts=ts,fee=fee,carry=0.,borrow=max(0,q*fill-q*fill/cfg.leverage))
+                    pos=dict(d=d,q=q,entry=fill,stop=stop,ts=ts,fee=fee,carry=0.,closed_qty=0.,exit_value=0.,realized_net=0.,borrow=max(0,q*fill-q*fill/cfg.leverage))
         if pos:
             d=pos['d']; stop=pos['stop']; adverse=l if d==1 else h
             if not exit_pending and ((d==1 and l<=stop) or (d==-1 and h>=stop)):
                 blocked=d; close(stop,ts,'stop')
-            else:
+            if pos:
                 mark(adverse)
                 if halted and not exit_pending: close(adverse,ts,'drawdown_intrabar')
         if pos:
@@ -92,4 +96,4 @@ def simulate(rows, signals, bar, cfg, carry):
         mark(c); curve.append((ts,equity(c)))
     wins=sum(t['net'] for t in trades if t['net']>0); losses=-sum(t['net'] for t in trades if t['net']<0)
     final=equity(float(rows[-1][4]))
-    return dict(final=final,return_pct=100*(final/cfg.initial-1),max_dd=dd,halted=halted,fees=fees,slippage=slip,carry=fin,trades=trades,equity=curve,profit_factor=wins/losses if losses else None,win_rate=sum(t['net']>0 for t in trades)/len(trades) if trades else None,conditional_costs=cfg.conditional_costs,entry_volume_model='previous_closed_bar_base_volume_upper_bound',exit_liquidity_modeled=True,volume_participation=cfg.volume_participation,open_quantity=pos['q'] if pos else 0.,unclosed_position=pos is not None,liquidity_model='shared_previous_bar_volume_proxy_not_order_book')
+    return dict(final=final,return_pct=100*(final/cfg.initial-1),max_dd=dd,halted=halted,fees=fees,slippage=slip,carry=fin,trades=trades,exit_fills=exit_fills,equity=curve,profit_factor=wins/losses if losses else None,win_rate=sum(t['net']>0 for t in trades)/len(trades) if trades else None,conditional_costs=cfg.conditional_costs,entry_volume_model='previous_closed_bar_base_volume_upper_bound',exit_liquidity_modeled=True,volume_participation=cfg.volume_participation,open_quantity=pos['q'] if pos else 0.,unclosed_position=pos is not None,liquidity_model='shared_previous_bar_volume_proxy_not_order_book')
