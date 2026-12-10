@@ -1,0 +1,30 @@
+name: Runtime memory scaling
+on:
+  push:
+    branches: [fix/g1-stabilization-20261210]
+    paths:
+      - benchmark_memory.py
+      - .github/workflows/runtime-memory.yml
+      - multi_runtime.py
+      - runtime_history.py
+      - runtime_cache.py
+      - paper_analytics.py
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  memory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          set -o pipefail
+          python benchmark_memory.py --small 1000 --large 10000 | tee runtime-memory.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-memory
+          path: runtime-memory.json
