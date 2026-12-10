@@ -2,6 +2,7 @@
 The positive source selection is an explicitly fabricated fixture, not evidence of strategy performance.
 """
 import csv
+from decimal import Decimal
 import json
 import os
 import tempfile
@@ -49,7 +50,7 @@ class EvaluationQueueTests(unittest.TestCase):
             self.assertTrue(run_one())
             j=next(j for j in jobs() if j["id"]==ident)
             self.assertEqual(j["status"],"completed",j)
-            self.assertEqual(j["summary"]["final"],"100")
+            self.assertEqual(Decimal(j["summary"]["final"]),Decimal("100"))
             self.assertEqual(j["summary"]["mode"],kind+"_scenario")
             self.assertNotIn("comparison_scope",j["summary"])
         with self.assertRaises(ValueError):enqueue_evaluation(self.source,"holdout","baseline")
