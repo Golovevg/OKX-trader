@@ -47,16 +47,33 @@ class DurableCapital:
         with self.transaction() as c:
             if c.execute("SELECT 1 FROM capital_reservations WHERE state='held'").fetchone():raise ValueError("Outstanding reservations")
             c.execute("UPDATE capital_state SET policy=?,plan_token=?,halted=1 WHERE singleton=1",(encode({"weights":dict(policy.weights),"reserve":policy.reserve}),plan_token))
-    def resume_offline(self,*,operator_confirmed=False):
+    def resume_offline(self,*,operator_confirmed=False,expected_plan_token=None):
         if operator_confirmed is not True:raise ValueError("Operator confirmation required")
         with self.transaction() as c:
             if c.execute("SELECT 1 FROM capital_reservations WHERE state='held'").fetchone():raise ValueError("Outstanding reservations require reconciliation")
             if any(state not in ("canceled","mmp_canceled") or not D(filled).is_finite() or D(filled)!=0 for state,filled in c.execute("SELECT state,filled FROM order_state")):raise ValueError("Order history requires reconciliation")
             if self.storage_fault:raise ValueError("Storage fault requires process restart and audit")
-            if c.execute("SELECT policy FROM capital_state").fetchone()[0] is None:raise ValueError("Allocation unconfigured")
+            policy,token=c.execute("SELECT policy,plan_token FROM capital_state").fetchone()
+            if policy is None:raise ValueError("Allocation unconfigured")
+            if token!=expected_plan_token and expected_plan_token is not None:raise ValueError("Plan changed")
             c.execute("UPDATE capital_state SET halted=0 WHERE singleton=1")
     def halt(self):
         with self.transaction() as c:c.execute("UPDATE capital_state SET halted=1 WHERE singleton=1")
+    def observe_account(self,snapshot,now,*,expected_plan_token=None):
+        """Persist risk observations even when no entry signal is present."""
+        if self.storage_fault:return Decision(False,"storage_fault_latched")
+        with self.transaction() as c:
+            peak,token,halted=c.execute("SELECT peak,plan_token,halted FROM capital_state").fetchone()
+            if token!=expected_plan_token:return Decision(False,"plan_changed")
+            if not valid(snapshot.equity,snapshot.peak,snapshot.free_margin) or not snapshot.peak>=snapshot.equity>0 or snapshot.free_margin<0:
+                c.execute("UPDATE capital_state SET halted=1");return Decision(False,"invalid_account")
+            if not (snapshot.connected is True and snapshot.reconciled is True and snapshot.stops_confirmed is True and type(now) is int and type(snapshot.timestamp_ms) is int and 0<=now-snapshot.timestamp_ms<=self.limits.max_age_ms):
+                c.execute("UPDATE capital_state SET halted=1");return Decision(False,"unsafe_or_stale_snapshot")
+            high=max(snapshot.peak,D(peak) if peak is not None else snapshot.peak)
+            c.execute("UPDATE capital_state SET peak=?",(str(high),))
+            if snapshot.equity<=high*(1-self.limits.drawdown):
+                c.execute("UPDATE capital_state SET halted=1");return Decision(False,"drawdown")
+            return Decision(False,"persistent_halt" if halted else "account_observed")
     def reserve(self,intent,snapshot,now,*,expected_policy=None,expected_plan_token=None):
         if self.storage_fault:return Decision(False,"storage_fault_latched")
         with self.transaction() as c:
@@ -98,10 +115,12 @@ class DurableCapital:
             c.execute("INSERT INTO intents VALUES (?,?,?,?,?)",(intent.id,client_id,encode(payload),"recorded_offline",time.time()))
             c.execute("INSERT INTO capital_reservations VALUES (?,?,?,?,?)",(intent.id,spec.market.value,encode(asdict(co.risk.pending[intent.id])),str(d.lots),"held"))
             return d
-    def prepare_offline(self,ident,*,now):
+    def prepare_offline(self,ident,*,now,expected_plan_token=None):
         """Atomically consume a held, validated synthetic plan; never send it."""
         with self.transaction() as c:
-            if self.storage_fault or c.execute("SELECT halted FROM capital_state").fetchone()[0]:raise ValueError("Capital halted")
+            halted,token=c.execute("SELECT halted,plan_token FROM capital_state").fetchone()
+            if self.storage_fault or halted:raise ValueError("Capital halted")
+            if token!=expected_plan_token:raise ValueError("Plan changed")
             row=c.execute("SELECT i.payload,i.client_id,r.lots,r.state FROM intents i JOIN capital_reservations r ON i.id=r.id WHERE i.id=?",(ident,)).fetchone()
             if not row or row[3]!="held":raise ValueError("Held reservation required")
             payload=json.loads(row[0]);plan=payload.get("order_plan")

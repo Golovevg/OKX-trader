@@ -25,7 +25,11 @@ class Supervisor:
             if report.get("reconciled") is not True:reasons.append("account_not_reconciled")
             if report.get("issues"):reasons.append("reconciliation_issues")
             if any(s["state"] not in TERMINAL for s in self.ledger.states()):reasons.append("unresolved_orders")
-            if any(p.get("coverage_observed") is not True for p in protections):reasons.append("unverified_protection")
+            if not protections or any(p.get("coverage_observed") is not True for p in protections):reasons.append("unverified_protection")
+            account=report.get("account",{})
+            count=account.get("position_count")
+            if count is None:reasons.append("position_inventory_unconfirmed")
+            elif count>0 and len(protections)!=count:reasons.append("protection_inventory_mismatch")
             # No socket/dispatch or complete account reconciliation exists yet.
             reasons.append("execution_transport_disabled")
             self.latch(";".join(reasons))

@@ -36,7 +36,7 @@ class Gateway:
         self.plan=plan;self.specs=MappingProxyType({(s.market,s.symbol):s for s in plan.instruments})
     def start_offline(self,*,operator_confirmed=False):
         if self.plan is None:raise ValueError("Plan not approved in this process")
-        self.capital.resume_offline(operator_confirmed=operator_confirmed)
+        self.capital.resume_offline(operator_confirmed=operator_confirmed,expected_plan_token=self.token)
     def plan_entry(self,ident,market,symbol,side,price,stop,fee,slippage,quote_ms,snapshot,now):
         if self.plan is None:return Decision(False,"plan_unconfigured")
         if not isinstance(market,Market) or type(side) is not int:return Decision(False,"invalid_market_or_side")
@@ -51,7 +51,10 @@ class Gateway:
         return self.capital.reserve(i,snapshot,now,expected_policy=self.plan.policy,expected_plan_token=self.token)
     def prepare_offline(self,ident,now):
         if self.plan is None:raise ValueError('Plan not configured')
-        return self.capital.prepare_offline(ident,now=now)
+        return self.capital.prepare_offline(ident,now=now,expected_plan_token=self.token)
+    def observe_account(self,snapshot,now):
+        if self.plan is None:return Decision(False,'plan_unconfigured')
+        return self.capital.observe_account(snapshot,now,expected_plan_token=self.token)
     def halt(self):self.capital.halt()
     def status(self):
         return {"plan_configured":self.plan is not None,"capital":self.capital.status(),"trading_enabled":False,"network_enabled":False}
