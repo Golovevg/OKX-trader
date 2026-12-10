@@ -16,7 +16,9 @@ class LedgerTests(unittest.TestCase):
         self.fill('a',-1,2,100,1); self.fill('b',1,2,80,2)
         self.assertEqual(self.l.account({}, {})['equity'],D(1038))
     def test_average(self):
-        self.fill('a',1,1,100,1); self.fill('a',1,1,120,2)
+        o=Order('a','BTC',1,D(2),0)
+        self.l.apply(o,Fill('a',D(1),D(100),D(1),1))
+        self.l.apply(o,Fill('a',D(1),D(120),D(1),2))
         self.assertEqual(self.l.positions['BTC'].entry,D(110))
     def test_duplicate(self):
         self.fill('a',1,1,100,1)

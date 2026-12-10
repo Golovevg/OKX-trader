@@ -88,13 +88,29 @@ def manifest_for(plan, root=None):
             "settings":{"train":train,"test":test,"warmup":warmup,"initial":str(plan["capital"])},
             "limits":{"risk":str(Decimal(str(plan["risks_pct"][0]))/100),"total_risk":"0.02","group_risk":"0.02","leverage":str(plan["max_leverage"]),"drawdown":str(Decimal(str(plan["max_drawdown_pct"]))/100)}}
 
+def freeze_inputs(manifest):
+    hashes={}
+    for item in manifest["instruments"].values():
+        for key in ("candles","funding","calendar"):
+            if key not in item:continue
+            path=Path(item[key]).resolve()
+            if str(path) not in hashes:
+                with path.open("rb") as f:hashes[str(path)]=hashlib.file_digest(f,"sha256").hexdigest()
+    manifest["queued_input_sha256"]=hashes
+    return manifest
+
 def enqueue(experiment_id):
     with closing(db()) as c, c:
         row=c.execute("SELECT payload FROM experiments WHERE id=?",(experiment_id,)).fetchone()
         if row is None: raise ValueError("Experiment not found")
         plan=json.loads(row[0])
         manifests=[manifest_for({**plan,"assets":[asset],"markets":[market],"risks_pct":[risk]}) for asset in plan["assets"] for market in plan["markets"] for risk in plan["risks_pct"]]
-        # Freeze the configuration at submission; input bytes are hashed by research_cli.
+        # Freeze input hashes as well as configuration; cache repeated batch inputs.
+        cache={}
+        for manifest in manifests:
+            keys=tuple(sorted({str(Path(v[k]).resolve()) for v in manifest['instruments'].values() for k in ('candles','funding','calendar') if k in v}))
+            if keys not in cache:cache[keys]=freeze_inputs(manifest)['queued_input_sha256']
+            manifest['queued_input_sha256']=cache[keys]
         c.execute("BEGIN IMMEDIATE")
         if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running','cancelling')").fetchone()[0]+len(manifests)>140:
             raise ValueError("Queue capacity reached")

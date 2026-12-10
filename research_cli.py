@@ -59,7 +59,12 @@ def research(manifest, output, progress=None):
         else:raise ValueError("Unknown evaluation kind")
         if start!=begin-settings["warmup"]*step:raise ValueError("Wrong warmup range")
     def source(name):
-        path=(root/name).resolve(); hashes[str(path)]=digest(path); return path
+        path=(root/name).resolve()
+        value=digest(path)
+        expected=m.get("queued_input_sha256")
+        if expected is not None and expected.get(str(path))!=value:raise ValueError("Queued input changed")
+        hashes[str(path)]=value
+        return path
     histories={}
     for name,item in m['instruments'].items():
         path=source(item['candles'])
@@ -104,6 +109,8 @@ def research(manifest, output, progress=None):
     else:
         result=evaluate(histories,candidates[0],start=begin,end=end,warmup=settings["warmup"],initial=D(str(settings["initial"])),limits=limits,scenario=evaluation["scenario"])
 
+    for name,value in hashes.items():
+        if digest(Path(name))!=value:raise ValueError("Input changed during research")
     code={p.name:digest(p) for p in sorted(Path(__file__).parent.glob('*.py')) if not p.name.startswith('test_')}
     if output in map(Path,hashes): raise ValueError('output would overwrite input')
     payload={'mode':'scenario_only' if evaluation is None else evaluation['kind']+'_scenario','warnings':['Historical contract specifications unverified','Funding uses candle open instead of mark price','Calendar provenance supplied by operator, not independently verified','No liquidation model; margin borrow is scenario input'], 'inputs_sha256':hashes,'code_sha256':code,'manifest':m,'result':result}

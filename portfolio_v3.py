@@ -50,7 +50,7 @@ def consensus(signals):
 def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_peak=None, funding_adverse_multiplier=D(1)):
     """Deterministic, sorted-instrument order; exits precede new entries.
     Drawdown stress uses simultaneous adverse extremes of surviving positions.
-    Swap funding at bar open uses candle open as an explicit mark-price proxy. Margin carry remains approximate. No liquidation or maintenance model.
+    Swap funding at bar open uses candle open as an explicit mark-price proxy. Margin carry charges a conservative full bar with high-price conversion for short interest; open-time exits incur no new bar charge. No liquidation or maintenance model.
     Returns Decimal monetary values. Only synthetic tests establish correctness.
     """
     initial = dec(initial)
@@ -172,6 +172,13 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
                 engine.resolve(oid,exchange_confirmed=True) # synthetic synchronous fill only
                 mark(op)
             if engine.halted: flatten(op,ts,'drawdown')
+        # Conservative scenario: charge a full bar of borrowing to any
+        # margin position exposed during this bar, before intrabar stops.
+        for k,p in positions.items():
+            sp=series[k].spec
+            if sp.market=='margin':
+                cost=(p['borrow'] if p['side']==1 else p['q']*prices[k][i][1])*carries[k][i]
+                cash-=cost; carry_total+=cost; p['carry']+=cost
         for k in sorted(positions):
             p=positions[k]; _,h,l,_=prices[k][i]
             if (p['side']==1 and l<=p['stop']) or (p['side']==-1 and h>=p['stop']):
@@ -179,11 +186,6 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
         adverse={k:(prices[k][i][2] if positions[k]['side']==1 else prices[k][i][1]) if k in positions else cl[k] for k in names}
         mark(adverse)
         if engine.halted: flatten(adverse,ts,'drawdown_stress')
-        for k,p in positions.items():
-            sp=series[k].spec; rate=carries[k][i]
-            if sp.market == 'swap': continue
-            cost=(p['borrow'] if p['side']==1 else p['q']*cl[k])*rate
-            cash-=cost; carry_total+=cost; p['carry']+=cost
         mark(cl)
         if engine.halted or i==len(grid)-1:
             flatten(cl,ts,'drawdown' if engine.halted else 'end')
