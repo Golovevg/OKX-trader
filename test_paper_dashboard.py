@@ -23,3 +23,26 @@ class DashboardTests(unittest.TestCase):
   self.assertEqual(compact[-HISTORY_RECENT:],samples[-HISTORY_RECENT:])
   self.assertEqual(daily_sharpe([(t,e) for t,e,p in compact]),daily_sharpe([(t,e) for t,e,p in samples]))
   self.assertEqual(compact_history(compact),compact)
+
+ def test_incremental_trade_stats_match_full_replay(self):
+  from paper_analytics import TradeStats
+  from unittest.mock import patch
+  cache=TradeStats(); sim=ExecutionSimulator(); runtime=SimpleNamespace(sim=sim,ledger=Ledger(D(1000)))
+  t=0
+  for i in range(20):
+   ident=f'BTC:momentum:1000:{i}'
+   side=1 if i%2==0 else -1
+   sim.submit(Order(ident,'BTC',side,D(2),t))
+   t+=1; sim.tick('BTC',t,D(99),D(100),D(1))
+   self.assertEqual(cache.update(runtime),trade_stats(runtime))
+   t+=1; sim.tick('BTC',t,D(99),D(100),D(1))
+   sim.submit(Order('exit:'+ident,'BTC',-side,D(2),t))
+   t+=1; sim.tick('BTC',t,D(102),D(103),D(1))
+   self.assertEqual(cache.update(runtime),trade_stats(runtime))
+   t+=1; sim.tick('BTC',t,D(102),D(103),D(1))
+   with patch.object(cache.ledger,'apply',wraps=cache.ledger.apply) as apply:
+    self.assertEqual(cache.update(runtime),trade_stats(runtime))
+    self.assertEqual(apply.call_count,1)
+    cache.update(runtime); self.assertEqual(apply.call_count,1)
+  runtime.sim=ExecutionSimulator()
+  self.assertEqual(cache.update(runtime),trade_stats(runtime))

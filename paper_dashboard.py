@@ -5,7 +5,7 @@ from pathlib import Path
 from decimal import Decimal as D
 from http.server import ThreadingHTTPServer
 from paper_console import Console, handler, exclusive_state
-from paper_analytics import trade_stats, daily_sharpe
+from paper_analytics import TradeStats, daily_sharpe
 from recovery import atomic_write, canonical
 from okx_data import public_get
 
@@ -40,7 +40,8 @@ class Dashboard(Console):
         super().__init__(config,directory)
         self.history_path=Path(directory)/'equity_history.json'
         self.history=compact_history(json.loads(self.history_path.read_text())) if self.history_path.exists() else []
-        self._stats_key=None; self._stats=None
+        self._stats=TradeStats()
+        self._sharpe_key=None; self._sharpe=None
     def step(self):
         super().step()
         with self.lock:
@@ -52,10 +53,11 @@ class Dashboard(Console):
     def snapshot(self):
         with self.lock:
             s=super().snapshot()
-            key=(id(self.runtime.sim),len(self.runtime.sim.fills))
-            if key!=self._stats_key:
-                self._stats=trade_stats(self.runtime); self._stats_key=key
-            s['analytics']=deepcopy(self._stats); s['sharpe']=daily_sharpe([(t,e) for t,e,p in self.history]); s['history']=deepcopy(self.history[-HISTORY_RECENT:]); return s
+            s['analytics']=self._stats.update(self.runtime)
+            key=self.history[-1][0] if self.history else None
+            if key!=self._sharpe_key:
+                self._sharpe=daily_sharpe([(t,e) for t,e,p in self.history]); self._sharpe_key=key
+            s['sharpe']=self._sharpe; s['history']=deepcopy(self.history[-HISTORY_RECENT:]); return s
 
 def render(s,token):
     esc=lambda x:html.escape(str(x)); fmt=lambda x:'N/A' if x is None else esc(x)
