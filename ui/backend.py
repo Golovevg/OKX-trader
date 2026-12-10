@@ -114,7 +114,7 @@ def engine_control_status(mode:Literal["paper","demo","live"]):
     return {**paper_bridge(),"available":True}
 
 @app.post("/api/engine/{mode}/control/{action}")
-def engine_control(mode:Literal["paper","demo","live"],action:Literal["start","pause","emergency","apply"],request:Request):
+def engine_control(mode:Literal["paper","demo","live"],action:Literal["start","pause","emergency","apply","shutdown"],request:Request):
     if mode!="paper": raise HTTPException(409,"Execution adapter not integrated")
     return paper_control(action,request)
 
@@ -123,7 +123,7 @@ def paper_control_status():
     return paper_bridge()
 
 @app.post("/api/paper/control/{action}")
-def paper_control(action:Literal["start","pause","emergency","apply"],request:Request):
+def paper_control(action:Literal["start","pause","emergency","apply","shutdown"],request:Request):
     # No cross-origin or remote control; native loopback deployment only.
     host=request.headers.get("host","")
     if host.split(":")[0] not in ("127.0.0.1","localhost") or request.headers.get("origin")!="http://"+host or request.headers.get("x-paper-control")!="1":
