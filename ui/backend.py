@@ -1,10 +1,11 @@
-"""Read-only UI shell. No trading endpoints or credentials."""
+"""Research UI shell. No trading endpoints or credentials."""
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import os
 from strategy_catalog import catalog
+from combinations import Combination, save, list_saved
 
 ROOT = Path(__file__).resolve().parent
 app = FastAPI(title="OKX-trader UI", docs_url=None, redoc_url=None, openapi_url=None)
@@ -23,12 +24,20 @@ def status():
         "data": {"state": "unknown"},
         "trading_enabled": False,
         "mode": "research",
-        "version": os.getenv("OKX_UI_VERSION", "0.1.1"),
+        "version": os.getenv("OKX_UI_VERSION", "0.1.2"),
     }
 
 @app.get("/api/strategies")
 def list_strategies():
     return catalog()
+
+@app.get("/api/combinations")
+def combinations():
+    return list_saved()
+
+@app.post("/api/combinations", status_code=201)
+def create_combination(config: Combination):
+    return save(config)
 
 DIST = ROOT / "dist"
 if DIST.is_dir():

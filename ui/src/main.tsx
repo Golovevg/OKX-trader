@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { modules, route } from "./modules";
 import "./style.css";
 import { StrategyLibrary } from "./StrategyLibrary";
+import { CombinationBuilder } from "./CombinationBuilder";
 
 type Status = { ui: {state: string}; engine: {state: string}; exchange: {state: string}; data: {state: string}; trading_enabled: boolean; mode: string; version: string };
 
@@ -45,10 +46,11 @@ function App() {
       <h1>{selected.title}</h1><p>{selected.description}</p>
       {page === "research" ? <section className="panel"><h2>Рабочее пространство</h2><p>Модуль экспериментов ещё не подключён.</p><a className="action" href="#/builder">Конструктор стратегий</a><a className="action" href="#/strategies">Библиотека</a></section> :
         page === "strategies" ? <StrategyLibrary/> :
+        page === "builder" ? <CombinationBuilder/> :
         page === "system" ? <section className="panel"><h2>Состояние компонентов</h2><dl>{[["Веб-API", connected && status?.ui.state === "ok" ? "Доступен" : "Неизвестно"],["Торговое ядро","Неизвестно"],["OKX","Неизвестно"],["Данные","Неизвестно"],["Версия интерфейса",connected ? status?.version ?? "—" : "—"]].map(([key,value]) => <React.Fragment key={key}><dt>{key}</dt><dd>{value}</dd></React.Fragment>)}</dl></section> :
         <section className="panel"><h2>Модуль в разработке</h2><p>Функциональный API этого раздела ещё не подключён.</p></section>}
     </main>
-    <footer>Режим исследования · Торговые команды отсутствуют · UI.02</footer>
+    <footer>Режим исследования · Торговые команды отсутствуют · UI.03</footer>
   </div>;
 }
 createRoot(document.getElementById("root")!).render(<App/>);
