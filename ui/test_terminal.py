@@ -74,3 +74,21 @@ class TerminalTests(unittest.TestCase):
         self.report()
         self.write("equity_history.json",[[999999,"100","100"],[1000001,"101","101"]])
         self.assertEqual(len(snapshot(self.root,1001000)["equity_history"]),1)
+
+    def test_linked_report_detects_advanced_checkpoint(self):
+        self.report()
+        checkpoint=envelope({"version":1,"sim":json.dumps(envelope({"version":1,"orders":[],"fills":[]}))})
+        self.write("state.json",checkpoint)
+        report=json.loads((self.root/"report.json").read_text())
+        report.update(snapshot_version=1,peak="100",fills=[],checkpoint_sha256=checkpoint["sha256"])
+        report["snapshot_sha256"]=envelope(report)["sha256"]
+        self.write("report.json",report)
+        current=snapshot(self.root,1001000)
+        self.assertTrue(current["checkpoint_match"])
+        self.assertEqual(current["snapshot_consistency"],"verified")
+        self.write("state.json",envelope({**checkpoint["state"],"peak":"101"}))
+        advanced=snapshot(self.root,1001000)
+        self.assertFalse(advanced["checkpoint_match"])
+        self.assertEqual(advanced["snapshot_consistency"],"checkpoint_mismatch")
+        self.assertEqual(advanced["fills"],[])
+        self.assertEqual(advanced["checkpoint_state"],"checksum_ok")
