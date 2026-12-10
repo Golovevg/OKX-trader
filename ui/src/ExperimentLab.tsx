@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ResultComparison } from "./ResultComparison";
 type Combo = {id:string;name:string;components:{timeframe:string}[];risk_pct:number};
 type Job={evaluation?:string|null;instruments?:string[];risk_pct?:string;progress?:{done:number;total:number;stage:string}|null;id:string;experiment_id:string;status:string;message:string|null;summary:{mode?:string;scenario?:string;risk_pct?:string;initial:string;final:string;max_dd:string;sharpe:number|null;folds:number;selected_folds:number;warnings:string[];equity:[number,string][]}|null};
-type Plan = {id:string;name:string;status:string;base_variants:number;created_at:string;strategy:string};
+type Plan = {id:string;name:string;status:string;base_variants:number;created_at:string;strategy:string;joint_risk?:boolean};
 const assets=["BTC","ETH","SOL","BNB","XRP","DOT","LINK"];
 const frames=["5m","15m","1H","4H","1Dutc"];
 const risks=[.25,.5,1,1.5,2];
@@ -29,6 +29,8 @@ export function ExperimentLab(){
  const [end,setEnd]=useState("2026-12-09");
  const [method,setMethod]=useState("walk_forward");
  const [capital,setCapital]=useState(100);
+ const [jointRisk,setJointRisk]=useState(false);
+ const marketConflict=jointRisk&&markets.includes('SPOT')&&markets.includes('MARGIN');
  const [gridEnabled,setGridEnabled]=useState(false);
  const [gridParam,setGridParam]=useState("lookback");
  const [gridStart,setGridStart]=useState(10);
@@ -57,12 +59,12 @@ export function ExperimentLab(){
  async function save(){
    setBusy(true);setMessage("");
    try{
-     const response=await fetch("/api/experiments",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,strategy,combination_id:strategy==="combination"?combo:null,assets:a,timeframes:tf,markets,start,end_exclusive:end,validation_start:validation,holdout_start:holdout,method,capital,risks_pct:risk,parameter_grid:gridActive?{[strategy]:{[param]:{start:gridStart,end:gridEnd,step:gridStep}}}:{}})});
+     const response=await fetch("/api/experiments",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,strategy,combination_id:strategy==="combination"?combo:null,assets:a,timeframes:tf,markets,start,end_exclusive:end,validation_start:validation,holdout_start:holdout,method,capital,joint_risk:jointRisk,risks_pct:risk,parameter_grid:gridActive?{[strategy]:{[param]:{start:gridStart,end:gridEnd,step:gridStep}}}:{}})});
      if(!response.ok){setMessage("План отклонён. Проверьте даты, параметры и комбинацию.");return;}
      const item:Plan=await response.json();setPlans(old=>[item,...old.filter(x=>x.id!==item.id)]);setMessage("Черновик сохранён. Вычисления не запущены.");
    }catch{setMessage("Ошибка сохранения.");}finally{setBusy(false);}
  }
- const valid=ready&&!busy&&name.trim()&&a.length&&tf.length&&markets.length&&risk.length&&capital>0&&start<validation&&validation<holdout&&holdout<end&&(strategy!=="combination"||selected);
+ const valid=ready&&!busy&&!marketConflict&&name.trim()&&a.length&&tf.length&&markets.length&&risk.length&&capital>0&&start<validation&&validation<holdout&&holdout<end&&(strategy!=="combination"||selected);
  return <section className="panel library builder">
    <h2>План исследования</h2>
    <label>Название<input value={name} onChange={e=>setName(e.target.value)}/></label>
@@ -76,15 +78,18 @@ export function ExperimentLab(){
    </fieldset>
    <label>Метод<select value={method} onChange={e=>setMethod(e.target.value)}>{methods.map(([id,t])=><option key={id} value={id}>{t}</option>)}</select></label>
    {gridNames[strategy]&&method==="walk_forward"&&<fieldset><legend>Оптимизация параметра</legend><label><input type="checkbox" checked={gridEnabled} onChange={e=>setGridEnabled(e.target.checked)}/> Включить сетку</label>{gridActive&&<><label>Параметр<select value={param} onChange={e=>setGridParam(e.target.value)}>{gridNames[strategy].map(p=><option key={p}>{p}</option>)}</select></label><label>От<input type="number" value={gridStart} onChange={e=>setGridStart(Number(e.target.value))}/></label><label>До<input type="number" value={gridEnd} onChange={e=>setGridEnd(Number(e.target.value))}/></label><label>Шаг<input type="number" value={gridStep} onChange={e=>setGridStep(Number(e.target.value))}/></label><p>До 64 кандидатов на задание, выбор только по обучающим окнам.</p></>}</fieldset>}
+   <label><input type="checkbox" checked={jointRisk} onChange={e=>setJointRisk(e.target.checked)}/> Совместный портфельный риск</label>
+   <p>{jointRisk?'Единый капитал на все выбранные инструменты для каждого уровня риска.':'Независимый капитал на каждый инструмент и уровень риска.'}</p>
+   {marketConflict&&<p role="alert">Для совместного исследования выберите только один из SPOT и MARGIN: у них общий стакан.</p>}
    <label>Начальный капитал, USDT<input type="number" min="1" value={capital} onChange={e=>setCapital(Number(e.target.value))}/></label>
    <fieldset><legend>Риск на сделку, %</legend><div className="tabs">{risks.map(v=><button type="button" disabled={strategy==="combination"} key={v} aria-pressed={risk.includes(v)} onClick={()=>toggle(r,v,setR)}>{v}</button>)}</div></fieldset>
    <p>Плечо не более 10x · Лимит просадки 15% · Учёт издержек требует проверенных входных данных.</p>
-   <h2>{variants} базовых вариантов</h2><p>Без дополнительных сеток параметров и окон. Для комбинации таймфреймы и риск берутся из её черновика.</p>
+   <h2>{jointRisk?risk.length:variants} {jointRisk?'совместных заданий':'базовых вариантов'}</h2><p>Без дополнительных сеток параметров и окон. Для комбинации таймфреймы и риск берутся из её черновика.</p>
    <button type="button" disabled={!valid} onClick={()=>void save()}>Сохранить эксперимент</button><p role="status">{message}</p>
    <h2>Реестр экспериментов</h2>
-   {plans.map(p=><article key={p.id}><strong>{p.name}</strong><p>Черновик · {p.base_variants} вариантов · {p.id.slice(0,12)} · {p.created_at}</p><button disabled={busy} onClick={()=>void run(p.id)}>Поставить в очередь Walk-forward</button></article>)}
+   {plans.map(p=><article key={p.id}><strong>{p.name}</strong><p>Черновик · {p.joint_risk?'Совместный риск':p.base_variants+' независимых вариантов'} · {p.id.slice(0,12)} · {p.created_at}</p><button disabled={busy} onClick={()=>void run(p.id)}>Поставить в очередь Walk-forward</button></article>)}
    {!plans.length&&<p>Пока нет сохранённых экспериментов.</p>}
    <ResultComparison/><h2>Очередь и результаты</h2>{jobs.map(j=><article key={j.id}><strong>{j.status} · {j.id.slice(0,8)}</strong><p>Эксперимент: {j.experiment_id.slice(0,12)} · {j.instruments?.join(', ')} · риск {j.risk_pct??'—'}%</p>{j.progress&&<p>{j.progress.stage} · {j.progress.total?j.progress.done+'/'+j.progress.total:'Подготовка'} {j.progress.total>0&&<progress value={j.progress.done} max={j.progress.total}/>}</p>}{['queued','running'].includes(j.status)&&<button onClick={()=>void control(j.id,'cancel')}>Отменить</button>}{j.evaluation!=='holdout'&&['failed','interrupted','cancelled'].includes(j.status)&&<button onClick={()=>void control(j.id,'retry')}>Повторить с начала</button>}<button onClick={()=>void control(j.id,'events')}>Журнал</button>{j.status==="completed"&&!j.evaluation&&j.summary&&Number(j.summary.final)>Number(j.summary.initial)&&<><button onClick={()=>void evaluate(j.id,"stress","combined")}>Комбинированный стресс</button><button onClick={()=>void evaluate(j.id,"holdout","baseline")}>Holdout</button></>}{j.evaluation&&<p>Оценка: {j.evaluation} · {j.summary?.scenario}</p>}{eventLog[j.id]?.map((e,i)=><p key={i}>{new Date(e.ts*1000).toLocaleString()} · {e.status} {e.detail}</p>)}{j.message&&<p>{j.message}</p>}{j.summary&&<><p>Риск {j.summary.risk_pct??"—"}% · Сценарий: {j.summary.initial} → {j.summary.final} USDT · Просадка {(Number(j.summary.max_dd)*100).toFixed(2)}% · Sharpe {j.summary.sharpe??"—"}</p><p>Выбрано окон: {j.summary.selected_folds}/{j.summary.folds}</p>{j.summary.equity.length>1&&(()=>{const vs=j.summary.equity.map(x=>Number(x[1]));const lo=Math.min(...vs),hi=Math.max(...vs);return <svg viewBox="0 0 600 140" width="100%" role="img" aria-label="Капитал сценария"><polyline fill="none" stroke="#60a5fa" strokeWidth="2" points={vs.map((v,i)=>[i*600/(vs.length-1),130-(v-lo)/(hi-lo||1)*120].join(",")).join(" ")}/></svg>;})()}<p>{j.summary.warnings.join(" · ")}</p></>}</article>)}
-   <p className="muted">Первый режим: Walk-forward базовых стратегий и комбинаций, пакет по выбранным рискам, до 21 сочетания рынка и актива независимыми заданиями. Нужен отдельный worker и подготовленный оператором scenario.json. Holdout не используется.</p>
+   <p className="muted">Первый режим: Walk-forward базовых стратегий и комбинаций, пакет по выбранным рискам, независимые задания или единый портфель по выбранному режиму. Нужен отдельный worker и подготовленный оператором scenario.json. Holdout не используется.</p>
  </section>;
 }
