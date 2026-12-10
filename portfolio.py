@@ -28,6 +28,8 @@ class Instrument:
     fee: D
     slippage: D
     leverage: D
+    maintenance_rate: D | None = None
+    expires_ms: int | None = None
 
 
 @dataclass(frozen=True)

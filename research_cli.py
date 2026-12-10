@@ -48,7 +48,7 @@ def research(manifest, output, progress=None):
         if m["candidates"]!=[frozen["candidate"]] or m["limits"]!=frozen["limits"] or m["settings"]["initial"]!=frozen["initial"] or m["settings"]["warmup"]!=frozen["warmup"] or m["holdout_start"]!=frozen["holdout_start"]:raise ValueError("Frozen parameters changed")
         if {n:{"spec":v["spec"],"borrow_per_bar":v.get("borrow_per_bar")} for n,v in m["instruments"].items()}!=frozen["instruments"]:raise ValueError("Frozen instruments changed")
         actual={p.name:digest(p) for p in Path(__file__).parent.glob("*.py") if p.name in frozen["code_sha256"]}
-        for name in ("strategies.py","multiframe.py","combination_math.py","portfolio_v3.py","risk_engine.py"):
+        for name in ("strategies.py","multiframe.py","combination_math.py","portfolio_v3.py","risk_engine.py","margin_accounting.py","portfolio.py","portfolio_walkforward_v3.py"):
             if actual.get(name)!=frozen["code_sha256"].get(name) or name not in actual:raise ValueError("Frozen kernel changed")
         if evaluation["kind"]=="holdout":
             begin=holdout
@@ -75,7 +75,7 @@ def research(manifest, output, progress=None):
         if any(len(r)!=9 for r in rows) or not validate(rows,'5m',start,end)['complete']:
             raise ValueError('incomplete or invalid candle history')
         s=item['spec']
-        spec=Instrument(s['market'],s['group'],*[D(str(s[k])) for k in ('lot_step','min_lots','base_per_lot','fee','slippage','leverage')])
+        spec=Instrument(s['market'],s['group'],*[D(str(s[k])) for k in ('lot_step','min_lots','base_per_lot','fee','slippage','leverage')],maintenance_rate=D(str(s['maintenance_rate'])) if s.get('maintenance_rate') is not None else None,expires_ms=s.get('expires_ms'))
         if spec.market=='swap':
             funding=load_json(source(item['funding']))
             calendar=load_json(source(item['calendar']))
@@ -84,8 +84,8 @@ def research(manifest, output, progress=None):
             if not calendar.get('source') or not calendar.get('expected_times'):
                 raise ValueError('explicit nonempty calendar and provenance required')
             carry=align_funding(rows,funding['records'],calendar['expected_times'],name)
-        elif spec.market=='spot':
-            if 'borrow_per_bar' in item:raise ValueError('Cash SPOT cannot borrow')
+        elif spec.market in ('spot','futures'):
+            if 'borrow_per_bar' in item:raise ValueError('Cash SPOT or dated futures cannot borrow')
             carry=[D(0)]*len(rows)
         elif spec.market=='margin':
             carry=[D(str(item['borrow_per_bar']))]*len(rows)
@@ -116,7 +116,7 @@ def research(manifest, output, progress=None):
         if digest(Path(name))!=value:raise ValueError("Input changed during research")
     code={p.name:digest(p) for p in sorted(Path(__file__).parent.glob('*.py')) if not p.name.startswith('test_')}
     if output in map(Path,hashes): raise ValueError('output would overwrite input')
-    payload={'mode':'scenario_only' if evaluation is None else evaluation['kind']+'_scenario','warnings':['Historical contract specifications unverified','Funding uses candle open instead of mark price','Calendar provenance supplied by operator, not independently verified','No liquidation model; margin borrow is scenario input'], 'inputs_sha256':hashes,'code_sha256':code,'manifest':m,'result':result}
+    payload={'mode':'scenario_only' if evaluation is None else evaluation['kind']+'_scenario','warnings':['Historical contract specifications unverified','Funding uses candle open instead of mark price','Calendar provenance supplied by operator, not independently verified','Maintenance stress is optional and conditional; actual liquidation and futures settlement are not modeled; margin borrow is scenario input'], 'inputs_sha256':hashes,'code_sha256':code,'manifest':m,'result':result}
     atomic_json(output,json.loads(json.dumps(payload,default=encode,allow_nan=False)))
     return payload
 

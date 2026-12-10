@@ -29,6 +29,8 @@ class Instrument:
     fee: D
     slippage: D
     leverage: D
+    maintenance_rate: D | None = None
+    expires_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -51,7 +53,7 @@ def consensus(signals):
 def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_peak=None, funding_adverse_multiplier=D(1)):
     """Deterministic, sorted-instrument order; exits precede new entries.
     Drawdown stress uses simultaneous adverse extremes of surviving positions.
-    Swap funding at bar open uses candle open as an explicit mark-price proxy. Margin interest accrues in debt currency for a full exposed bar; open-time exits incur no new bar charge. Interest is valued at the current mark and converted at unwind. No liquidation or maintenance model.
+    Swap funding at bar open uses candle open as an explicit mark-price proxy. Margin interest accrues in debt currency for a full exposed bar; open-time exits incur no new bar charge. Interest is valued at the current mark and converted at unwind. Optional explicit isolated maintenance stress model; no exchange liquidation price or settlement guarantee.
     Returns Decimal monetary values. Only synthetic tests establish correctness.
     """
     funding_adverse_multiplier=dec(funding_adverse_multiplier)
@@ -67,17 +69,25 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
     for name in names:
         item = series[name]
         spec = item.spec
-        if not name or not spec.group or spec.market not in ('swap', 'margin', 'spot'):
+        if not name or not spec.group or spec.market not in ('swap', 'margin', 'spot', 'futures'):
             raise ValueError('invalid instrument')
         numbers = (spec.lot_step,spec.min_lots,spec.base_per_lot,spec.fee,spec.slippage,spec.leverage)
         if any(not isinstance(x,D) or not x.is_finite() for x in numbers) or min(numbers[:3]) <= 0 or not (0 <= spec.fee < 1 and 0 <= spec.slippage < 1 and 1 <= spec.leverage <= limits.leverage):
             raise ValueError('invalid instrument specification')
+        maintenance=getattr(spec,'maintenance_rate',None)
+        expiry=getattr(spec,'expires_ms',None)
+        if maintenance is not None and (not isinstance(maintenance,D) or not maintenance.is_finite() or not 0<=maintenance<1/spec.leverage or spec.market=='spot'):
+            raise ValueError('Invalid maintenance scenario')
+        if spec.market=='futures':
+            if type(expiry) is not int or expiry<=0:raise ValueError('Explicit futures expiry required')
+        elif expiry is not None:raise ValueError('Unexpected expiry')
         if spec.market=='spot' and (spec.leverage!=1 or spec.base_per_lot!=1):raise ValueError("Cash SPOT requires base units and leverage one")
         if len(item.rows) < 2 or not item.signals or len(item.carry) != len(item.rows):
             raise ValueError('missing inputs')
         ts = [int(r[0]) for r in item.rows]
         if not validate(item.rows, bar, ts[0], ts[-1]+BARS[bar])['complete']:
             raise ValueError('missing bars')
+        if spec.market=='futures' and ts[-1]+BARS[bar]>=expiry:raise ValueError('Futures research must end before expiry; settlement not modeled')
         if grid is None:
             grid = ts
         elif grid != ts:
@@ -91,8 +101,8 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
         targets[name] = [consensus([seq[i] for seq in item.signals.values()]) for i in range(len(ts))]
         prices[name] = [tuple(dec(x) for x in r[1:5]) for r in item.rows]
         carries[name] = [dec(x) for x in item.carry]
+        if spec.market in ('spot','futures') and any(carries[name]):raise ValueError('Unexpected carry for cash or dated futures')
         if spec.market=='spot':
-            if any(carries[name]):raise ValueError('Cash SPOT has no borrowing or funding')
             targets[name]=[(max(0,side),dist if side==1 else None) for side,dist in targets[name]]
         if spec.market == 'margin' and min(carries[name]) < 0:
             raise ValueError('negative borrowing rate')
@@ -133,6 +143,17 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
         else:cash += pnl-fee
         fees += fee; slip += p['q']*abs(fill-price)
         trades.append(dict(instrument=k,side=p['side'],entry_ts=p['ts'],exit_ts=ts,entry=p['entry'],exit=fill,quantity=p['q'],net=pnl-fee-p['fee']-p['carry'],reason=reason))
+    def breached(k,price):
+        p=positions[k];sp=series[k].spec
+        rate=getattr(sp,'maintenance_rate',None)
+        if rate is None:return False
+        exit_price=price*(1-p['side']*sp.slippage)
+        if 'margin_model' in p:
+            model=p['margin_model']
+            return model.mark(exit_price,sp.fee,rate)['maintenance_breach']
+        collateral=p['q']*p['entry']/sp.leverage
+        equity=collateral+p['q']*p['side']*(exit_price-p['entry'])-p['carry']
+        return equity<=p['q']*exit_price*(rate+sp.fee)
     def flatten(marks,ts,reason):
         for k in sorted(positions):
             close(k,marks[k],ts,reason)
@@ -159,7 +180,9 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
         mark(op)
         for k in sorted(positions):
             p=positions[k]
-            if p['side']*(op[k]-p['stop']) <= 0:
+            if breached(k,op[k]):
+                close(k,op[k],ts,'maintenance_gap');engine.halted=True
+            elif p['side']*(op[k]-p['stop']) <= 0:
                 blocked[k]=p['side']; close(k,op[k],ts,'gap_stop')
         mark(op)
         if engine.halted:
@@ -186,6 +209,9 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
                 if not decision.accepted:
                     rejected[decision.reason]+=1; continue
                 q=decision.lots*sp.base_per_lot; fill=price*(1+side*sp.slippage); fee=q*fill*sp.fee
+                rate=getattr(sp,'maintenance_rate',None)
+                if rate is not None and (D(1)/sp.leverage<=rate+sp.fee):
+                    engine.resolve(oid,exchange_confirmed=True);rejected['maintenance_entry']+=1;continue
                 cash-=fee; fees+=fee; slip+=q*abs(fill-price)
                 positions[k]=dict(id=oid,side=side,q=q,entry=fill,stop=stop,ts=ts,fee=fee,carry=D(0),borrow=q*fill*(1-1/sp.leverage))
                 if sp.market=='margin':
@@ -202,7 +228,10 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
                 p['margin_model']=p['margin_model'].accrue(rate,rate)
         for k in sorted(positions):
             p=positions[k]; _,h,l,_=prices[k][i]
-            if (p['side']==1 and l<=p['stop']) or (p['side']==-1 and h>=p['stop']):
+            adverse_price=l if p['side']==1 else h
+            if breached(k,adverse_price):
+                close(k,adverse_price,ts,'maintenance_stress');engine.halted=True
+            elif (p['side']==1 and l<=p['stop']) or (p['side']==-1 and h>=p['stop']):
                 blocked[k]=p['side']; close(k,p['stop'],ts,'stop')
         adverse={k:(prices[k][i][2] if positions[k]['side']==1 else prices[k][i][1]) if k in positions else cl[k] for k in names}
         mark(adverse)
@@ -213,4 +242,4 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
         curve.append((ts,mark(cl)))
     wins=sum((t['net'] for t in trades if t['net']>0),D(0))
     losses=-sum((t['net'] for t in trades if t['net']<0),D(0))
-    return dict(peak=peak,final=cash,return_pct=100*(cash/initial-1),max_dd=max_dd,halted=engine.halted,fees=fees,slippage=slip,carry=carry_total,trades=trades,equity=curve,rejected=dict(rejected),profit_factor=wins/losses if losses else None,win_rate=D(sum(t['net']>0 for t in trades))/len(trades) if trades else None,conditional_costs=True,funding_price_proxy='bar_open',funding_order='before_execution')
+    return dict(peak=peak,final=cash,return_pct=100*(cash/initial-1),max_dd=max_dd,halted=engine.halted,fees=fees,slippage=slip,carry=carry_total,trades=trades,equity=curve,rejected=dict(rejected),profit_factor=wins/losses if losses else None,win_rate=D(sum(t['net']>0 for t in trades))/len(trades) if trades else None,conditional_costs=True,maintenance_mode='explicit_scenario' if all(getattr(s.spec,'maintenance_rate',None) is not None or s.spec.market=='spot' for s in series.values()) else 'incomplete',funding_price_proxy='bar_open',funding_order='before_execution')
