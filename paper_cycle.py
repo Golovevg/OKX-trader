@@ -102,7 +102,9 @@ class PaperCycle:
         if errors: self.runtime.persist()
         return self.write_report('; '.join(errors) or None)
     def write_report(self,error):
-        report=dict(mode='offline_paper',timestamp=self.clock(),error=error,halted=self.runtime.risk.halted or self.runtime.sim.halted,account={k:str(v) for k,v in self.runtime.account().items()},audit=self.scanner.audit,positions={k:str(v.quantity) for k,v in self.runtime.ledger.positions.items()})
+        paused=self.runtime.store.status()['paused']
+        if type(paused) is not bool: raise ValueError('invalid pause state')
+        report=dict(mode='offline_paper',timestamp=self.clock(),error=error,paused=paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,account={k:str(v) for k,v in self.runtime.account().items()},audit=self.scanner.audit,positions={k:str(v.quantity) for k,v in self.runtime.ledger.positions.items()})
         atomic_write(self.report,canonical(report)); return report
     def run(self, interval=5):
         if interval<1: raise ValueError('poll interval')
