@@ -1,5 +1,7 @@
 """Read-only polling adapter for offline paper simulation. No order API."""
 from decimal import Decimal as D
+from copy import deepcopy
+import hashlib
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from time import time, sleep
@@ -136,7 +138,12 @@ class PaperCycle:
     def _write_report(self,error):
         paused=self.runtime.store.status()['paused']
         if type(paused) is not bool: raise ValueError('invalid pause state')
-        report=dict(mode='offline_paper',timestamp=self.clock(),error=error,paused=paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,account={k:str(v) for k,v in self.runtime.account().items()},audit=self.scanner.audit,positions={k:str(v.quantity) for k,v in self.runtime.ledger.positions.items()})
+        report=dict(mode='offline_paper',timestamp=self.clock(),error=error,paused=paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,account={k:str(v) for k,v in self.runtime.account().items()},audit=deepcopy(self.scanner.audit),positions={k:str(v.quantity) for k,v in self.runtime.ledger.positions.items()})
+        # Publish a bounded coherent observation from the same locked state.
+        report['snapshot_version']=1
+        report['peak']=str(self.runtime.peak)
+        report['fills']=[dict(order_id=f.order_id,instrument=self.runtime.sim.orders[f.order_id].instrument,side=self.runtime.sim.orders[f.order_id].side,quantity=str(f.quantity),price=str(f.price),fee=str(f.fee),timestamp_ms=f.timestamp_ms) for f in self.runtime.sim.fills[-100:]]
+        report['snapshot_sha256']=hashlib.sha256(canonical(report)).hexdigest()
         atomic_write(self.report,canonical(report)); return report
     def run(self, interval=5):
         if interval<1: raise ValueError('poll interval')
