@@ -1,6 +1,7 @@
 """Local-only paper console; no private exchange endpoints. Single worker."""
 import argparse, json, secrets, threading, time, html
 from decimal import Decimal as D
+from copy import deepcopy
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from multi_runtime import MultiRuntime
@@ -47,15 +48,16 @@ class Console:
                 for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
                 self.runtime.persist()
             else: raise ValueError('unknown action')
+            self.report=None  # prior cycle no longer describes current controls
     def step(self):
         with self.lock:
             try: self.report=self.cycle.step(); self.error=None
             except Exception as e:
-                self.gate.paused=True; self.runtime.risk.halted=True; self.error=type(e).__name__
+                self.gate.paused=True; self.runtime.risk.halted=True; self.report=None; self.error=type(e).__name__
     def snapshot(self):
         with self.lock:
             r=self.runtime
-            return dict(mode='offline_paper',paused=self.gate.paused,halted=r.risk.halted or r.sim.halted,report=self.report,error=self.error,account=r.account(),peak=r.peak,positions={i:dict(**{k:v for k,v in r.meta.get(i,{}).items() if k != "entry"}, quantity=p.quantity, entry=p.entry, entry_order_id=r.meta.get(i,{}).get("entry"), mark=r.marks.get(i)) for i,p in r.ledger.positions.items() if p.quantity},fills=[vars(f) for f in r.sim.fills[-100:]],config=self.config)
+            return deepcopy(dict(mode='offline_paper',paused=self.gate.paused,halted=r.risk.halted or r.sim.halted,report=self.report,error=self.error,account=r.account(),peak=r.peak,positions={i:dict(**{k:v for k,v in r.meta.get(i,{}).items() if k != "entry"}, quantity=p.quantity, entry=p.entry, entry_order_id=r.meta.get(i,{}).get("entry"), mark=r.marks.get(i)) for i,p in r.ledger.positions.items() if p.quantity},fills=[vars(f) for f in r.sim.fills[-100:]],config=self.config))
     def worker(self):
         while True: self.step(); time.sleep(self.config['interval'])
 
