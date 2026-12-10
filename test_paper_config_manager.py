@@ -15,3 +15,18 @@ class ConfigManagerTests(unittest.TestCase):
   self.c.action('start'); self.assertRaises(ValueError,self.m.apply,self.cfg)
  def test_live(self):
   self.cfg['mode']='live'; self.assertRaises(ValueError,self.m.apply,self.cfg)
+
+ def test_shared_checkpoint_keeps_base_and_restores_legacy_config(self):
+  before=self.f.read_bytes()
+  self.cfg['max_positions']=4
+  self.m.apply(self.cfg)
+  self.assertEqual(self.f.read_bytes(),before)
+  restored=Console(self.f,self.c.settings_path.parent)
+  self.assertEqual(restored.runtime.max_positions,4)
+  self.assertIsNone(restored.applied_revision)
+ def test_legacy_config_cannot_override_ui_revision(self):
+  self.c.applied_revision=1
+  with self.assertRaises(ValueError): self.m.apply(self.cfg)
+ def test_legacy_config_cannot_clear_emergency_halt(self):
+  self.c.action('emergency')
+  with self.assertRaises(ValueError): self.m.apply(self.cfg)
