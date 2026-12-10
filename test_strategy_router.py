@@ -130,3 +130,29 @@ class RouterTests(unittest.TestCase):
             self.assertEqual(restored.audit,[('BTC:momentum:1000:0','submission_unconfirmed')])
             restored.scan({('BTC',1000):rows},{'BTC':self.q},1000)
             self.assertEqual(self.calls,[])
+
+    def test_same_candle_source_shared_without_merging_indicators(self):
+        rules=[Rule('BTC',strategy,1000) for strategy in ('donchian','ema_trend','pullback','momentum')]
+        scanner=Scanner(self.rt,rules)
+        scanner.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+        self.assertEqual(len(scanner.states),4)
+        self.assertEqual(len({id(v) for v in scanner.states.values()}),4)
+        self.assertEqual(len({id(v) for v in scanner.history_cache.values()}),1)
+        self.assertIsInstance(next(iter(scanner.history_cache.values())),tuple)
+
+    def test_unchanged_strategy_checkpoint_not_rewritten(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from recovery import atomic_write
+        with TemporaryDirectory() as temp:
+            path=Path(temp)/'state'
+            scanner=Scanner(self.rt,[Rule('BTC','momentum',1000)],checkpoint=path)
+            with patch('strategy_router.atomic_write',wraps=atomic_write) as write:
+                scanner.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+                self.assertEqual(write.call_count,1)
+                write.reset_mock()
+                scanner.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+                scanner.save()
+                write.assert_not_called()
+            restored=Scanner(self.rt,scanner.rules,checkpoint=path)
+            self.assertEqual(restored.states[('BTC','momentum',1000)].last,scanner.states[('BTC','momentum',1000)].last)

@@ -107,3 +107,20 @@ class AdminTests(unittest.TestCase):
   self.assertEqual(len(decisions),1005)
   self.assertEqual([p['index'] for p in decisions],list(range(1005)))
   self.assertEqual(scanner.journal.acknowledged(),1005)
+
+ def test_idle_archive_never_rewrites_journal_or_cursor(self):
+  from unittest.mock import patch
+  with patch('paper_admin.atomic_write') as write,patch.object(self.a,'record') as record,patch.object(self.c.cycle.scanner.journal,'acknowledge') as ack:
+   self.c.collect(); self.c.flush(); self.c.collect(); self.c.flush()
+   write.assert_not_called()
+   record.assert_not_called()
+   ack.assert_not_called()
+ def test_decision_pending_lookup_uses_partial_index(self):
+  journal=self.c.cycle.scanner.journal
+  with journal.transaction() as conn:
+   conn.executemany("INSERT INTO decisions(order_id,reason) VALUES (?,?)",[(str(i),'reserved') for i in range(10000)])
+   plan=conn.execute("EXPLAIN QUERY PLAN SELECT 1 FROM decisions WHERE seq<=? AND reason IS NULL LIMIT 1",(10000,)).fetchall()
+   self.assertTrue(any("decisions_unconfirmed_idx" in row[3] for row in plan),plan)
+  journal.acknowledge(10000)
+  journal.acknowledge(10000)
+  self.assertEqual(journal.after(10000),[])
