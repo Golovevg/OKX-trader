@@ -42,9 +42,11 @@ def snapshot(directory=None, now_ms=None):
         positions=[{"instrument":k,"quantity":number(v)} for k,v in r["positions"].items() if Decimal(number(v))!=0]
         audit=[{"order_id":str(x[0]),"reason":str(x[1])} for x in r["audit"][-100:]]
         if type(r["halted"]) is not bool: raise ValueError("invalid halted")
+        paused=r.get("paused")
+        if paused is not None and type(paused) is not bool: raise ValueError("invalid paused")
         age=(now_ms-t)/1000
         result.update(state="fresh" if age<=120 else "stale",timestamp=t,age_seconds=age,
-                      account=account,positions=positions,audit=audit,halted=r["halted"],
+                      account=account,positions=positions,audit=audit,halted=r["halted"],paused=paused,
                       error_present=r["error"] is not None)
     except FileNotFoundError: pass
     except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError,IndexError):
