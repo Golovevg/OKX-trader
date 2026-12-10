@@ -118,7 +118,7 @@ class MultiRuntime(ContinuousRuntime):
             self.persist()
             return True
 
-    def tick(self,instrument,t,bid,ask,available):
+    def tick(self,instrument,t,bid,ask,available,*,book=None):
         with self.lock:
             if self.sim.halted:
                 if not self.recovered: return []
@@ -142,7 +142,13 @@ class MultiRuntime(ContinuousRuntime):
                         while key in self.sim.orders:
                             n+=1; key=base+':'+str(n)
                         m['exit']=key; self.sim.submit(Order(m['exit'],instrument,-1 if p.quantity>0 else 1,abs(p.quantity),t))
-                fills=self.sim.tick(instrument,t,bid,ask,available)
+                if book is None:
+                    fills=self.sim.tick(instrument,t,bid,ask,available)
+                else:
+                    bids,asks=book
+                    if not bids or not asks or bids[0][0]!=bid or asks[0][0]!=ask:
+                        raise ValueError('book and quote mismatch')
+                    fills=self.sim.tick_book(instrument,t,bids,asks)
                 for f in fills: self.ledger.apply(self.sim.orders[f.order_id],f)
                 if m:
                     p=self.ledger.positions.get(instrument,Position()); self.marks[instrument]=bid if p.quantity>=0 else ask
