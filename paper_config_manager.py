@@ -1,7 +1,7 @@
 """Paused, flat paper-only configuration changes; persistent version journal."""
-import json, tempfile, hashlib
+import json, hashlib
 from pathlib import Path
-from paper_console import load
+from paper_console import load_config
 from paper_dashboard import refresh_specs
 from paper_cycle import PaperCycle
 from recovery import canonical, atomic_write
@@ -18,8 +18,7 @@ class ConfigManager:
                 raise ValueError('pause and flatten first')
             if candidate['capital']!=c.config['capital'] or candidate['mode']!='offline_paper': raise ValueError('session identity')
             verified=refresh_specs(candidate,self.get)
-            with tempfile.TemporaryDirectory() as t:
-                p=Path(t)/'config'; p.write_bytes(canonical(verified)); cfg,capital,limits,specs,rules=load(p)
+            cfg,_,limits,specs,rules=load_config(verified)
             if r.account()['equity']<=r.peak*(1-limits.drawdown): raise ValueError('drawdown limit already breached')
             cycle=PaperCycle(r,rules,specs,c.cycle.report,get=c.cycle.get,clock=c.cycle.clock)
             cycle.lock=c.lock
