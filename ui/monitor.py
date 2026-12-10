@@ -78,9 +78,11 @@ def engine_observation(s):
     if state=='fresh':
         state='halted' if s['halted'] else 'error_reported' if s['error_present'] else 'paused' if s['paused'] is True else 'recent_report'
         if s['checkpoint_state']=='invalid': state='invalid'
-        elif s.get('snapshot_consistency')!='verified' and state in ('recent_report','paused'): state='unverified_report'
-        elif s['checkpoint_state']!='checksum_ok' and state in ('recent_report','paused'): state='checkpoint_unavailable'
-    return dict(state=state,timestamp=s['timestamp'],age_seconds=s['age_seconds'],source='paper_report',paused=s['paused'],liveness_verified=False,snapshot_consistency=s.get('snapshot_consistency','unverified'))
+        elif state in ('recent_report','paused'):
+            if s.get('checkpoint_match') is False: state='checkpoint_mismatch'
+            elif s['checkpoint_state']!='checksum_ok': state='checkpoint_unavailable'
+            elif s.get('snapshot_consistency')!='verified' or s.get('checkpoint_match') is not True: state='unverified_report'
+    return dict(state=state,timestamp=s['timestamp'],age_seconds=s['age_seconds'],source='paper_report',paused=s['paused'],liveness_verified=False,snapshot_consistency=s.get('snapshot_consistency','unverified'),checkpoint_match=s.get('checkpoint_match'))
 
 def monitor():
     s=snapshot()
