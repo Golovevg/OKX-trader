@@ -62,18 +62,22 @@ def run(histories, candidates, *, train, test, warmup, holdout_start, min_trades
             if progress:progress(done,total,'training')
             r=evaluate(c,a-train,a); pf=r['profit_factor']
             sharpe=daily_sharpe(r['equity'],initial)
-            eligible=(min_sharpe is None or (sharpe is not None and sharpe>=min_sharpe)) and not r['halted'] and r['max_dd']<=limits.drawdown and r['return_pct']>0 and len(r['trades'])>=min_trades and (pf is None or pf>=D('1.5'))
+            eligible=(min_sharpe is None or (sharpe is not None and sharpe>=min_sharpe)) and not r['halted'] and not r['unclosed_positions'] and r['max_dd']<=limits.drawdown and r['return_pct']>0 and len(r['trades'])>=min_trades and (pf is None or pf>=D('1.5'))
             scores.append(dict(sharpe=sharpe,index=i,eligible=eligible,return_pct=r['return_pct'],max_dd=r['max_dd'],profit_factor=pf,trade_count=len(r['trades'])))
             done+=1
         if progress:progress(done,total,'validation')
         best=max((s for s in scores if s['eligible']),key=lambda s:(s['return_pct'],-s['max_dd'],-s['index']),default=None)
         result=evaluate(candidates[best['index']],a,a+test,capital,peak) if best and not halted else None
         if result is not None:
-            capital=result['final']; peak=result['peak']; dd=max(dd,result['max_dd']); halted=result['halted']; curve.extend(result['equity'])
+            capital=result['final']; peak=result['peak']; dd=max(dd,result['max_dd']); halted=result['halted'] or bool(result['unclosed_positions']); curve.extend(result['equity'])
         else:
             curve.extend((t,capital) for t in grid[a:a+test])
         done+=1
         folds.append(dict(train_start=grid[a-train],test_start=grid[a],test_end_exclusive=grid[a+test-1]+step,scores=scores,selected=best['index'] if result is not None else None,out_of_sample=result))
+    # A fold with residual exposure cannot be compounded as cash. Stop the
+    # scenario at that boundary rather than inventing a liquidation.
+    if halted and any(f['out_of_sample'] and f['out_of_sample']['unclosed_positions'] for f in folds):
+        raise ValueError('unclosed portfolio at fold boundary; liquidity insufficient')
     if progress:progress(total,total,'saving')
     trades=[t for f in folds if f['out_of_sample'] is not None for t in f['out_of_sample']['trades']]
     wins=sum((t['net'] for t in trades if t['net']>0),D(0))
