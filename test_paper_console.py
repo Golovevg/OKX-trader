@@ -95,3 +95,19 @@ class ConsoleTests(unittest.TestCase):
   saved=self.p/'state'/'applied_config.json'
   saved.write_text('{}')
   with self.assertRaises((ValueError,KeyError)): Console(self.f,self.p/'state')
+
+ def test_exclusive_state(self):
+  from paper_console import exclusive_state
+  with exclusive_state(self.p/'state'):
+   with self.assertRaises(RuntimeError):
+    with exclusive_state(self.p/'state'): pass
+  with exclusive_state(self.p/'state'): pass
+ def test_shutdown_guard(self):
+  self.r.action('start')
+  with self.assertRaises(ValueError): self.r.request_shutdown()
+  self.r.action('pause')
+  self.r.runtime.meta['test']={}
+  with self.assertRaises(ValueError): self.r.request_shutdown()
+  del self.r.runtime.meta['test']
+  self.assertTrue(self.r.request_shutdown()['paused'])
+  self.assertTrue(self.r.stop_requested.is_set())
