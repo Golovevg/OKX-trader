@@ -82,8 +82,8 @@ class DurableCapital:
             if token!=expected_plan_token:return Decision(False,"plan_changed")
             if not valid(snapshot.equity,snapshot.peak,snapshot.free_margin) or not snapshot.peak>=snapshot.equity>0 or snapshot.free_margin<0:
                 c.execute("UPDATE capital_state SET halted=1");return Decision(False,"invalid_account")
-            if not (snapshot.connected is True and snapshot.reconciled is True and snapshot.stops_confirmed is True and 0<=now-snapshot.timestamp_ms<=self.limits.max_age_ms):
-                return Decision(False,"unsafe_or_stale_snapshot")
+            if not (snapshot.connected is True and snapshot.reconciled is True and snapshot.stops_confirmed is True and type(now) is int and type(snapshot.timestamp_ms) is int and 0<=now-snapshot.timestamp_ms<=self.limits.max_age_ms):
+                c.execute("UPDATE capital_state SET halted=1");return Decision(False,"unsafe_or_stale_snapshot")
             high=max(snapshot.peak,D(peak) if peak is not None else snapshot.peak)
             c.execute("UPDATE capital_state SET peak=?",(str(high),))
             snapshot=replace(snapshot,peak=high)
