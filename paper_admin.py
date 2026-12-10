@@ -18,14 +18,22 @@ class Admin(Dashboard):
         self.journal=Path(directory)/'pending_events.json'
         self.pending=json.loads(self.journal.read_text()) if self.journal.exists() else []
         self.audit_offset=0
+        self.fill_offset=0
+        self.cursor_path=Path(directory)/'archive_cursor.json'
+        if self.cursor_path.exists():
+            cursor=json.loads(self.cursor_path.read_bytes())
+            if type(cursor) is not int or not 0<=cursor<=len(self.runtime.sim.fills): raise ValueError('invalid archive cursor')
+            self.fill_offset=cursor
     def flush(self):
         for kind,payload in self.pending: self.archive.record(kind,payload)
+        atomic_write(self.cursor_path,canonical(self.fill_offset))
         atomic_write(self.journal,canonical([])); self.pending=[]
     def collect(self):
         r=self.runtime; audit=self.cycle.scanner.audit
-        events=[('fill',json.loads(json.dumps(dict(fill=vars(f),order=vars(r.sim.orders[f.order_id])),default=str))) for f in r.sim.fills]
+        # Stable immutable fill identity; mutable order status is not archived with a fill.
+        events=[('fill',json.loads(json.dumps(dict(fill=vars(f),instrument=r.sim.orders[f.order_id].instrument,side=r.sim.orders[f.order_id].side),default=str))) for f in r.sim.fills[self.fill_offset:]]
         events.extend(('decision',dict(index=i,decision=a)) for i,a in enumerate(audit) if i>=self.audit_offset)
-        self.pending.extend(events); atomic_write(self.journal,canonical(self.pending)); self.audit_offset=len(audit)
+        self.pending.extend(events); atomic_write(self.journal,canonical(self.pending)); self.audit_offset=len(audit); self.fill_offset=len(r.sim.fills)
     def step(self):
         with self.lock:
             try:
