@@ -11,6 +11,7 @@ from okx_data import public_get
 from recovery import atomic_write, canonical
 
 class Admin(Dashboard):
+    ARCHIVE_BATCH=1000
     def __init__(self, config, directory, archive, get=public_get):
         super().__init__(config,directory)
         self.archive=archive; self.db_ok=False
@@ -33,16 +34,29 @@ class Admin(Dashboard):
         atomic_write(self.journal,canonical([])); self.pending=[]
     def collect(self):
         r=self.runtime; journal=self.cycle.scanner.journal
-        # Stable immutable fill identity; mutable order status is not archived with a fill.
-        events=[('fill',json.loads(json.dumps(dict(fill=vars(f),instrument=r.sim.orders[f.order_id].instrument,side=r.sim.orders[f.order_id].side),default=str))) for f in r.sim.fills[self.fill_offset:]]
-        # The durable journal, not the bounded display buffer, is the archive source.
-        rows=journal.after(self.audit_seen)
+        capacity=self.ARCHIVE_BATCH-len(self.pending)
+        if capacity<=0: return False
+        # Bound temporary fill and decision allocations even after a prolonged outage.
+        new_fills=r.sim.fills[self.fill_offset:self.fill_offset+capacity]
+        events=[('fill',dict(fill={k:str(v) if not isinstance(v,(str,int)) else v for k,v in vars(f).items()},instrument=r.sim.orders[f.order_id].instrument,side=r.sim.orders[f.order_id].side)) for f in new_fills]
+        remaining=capacity-len(events)
+        rows=journal.after(self.audit_seen,limit=remaining) if remaining else []
         sequence=rows[-1][0] if rows else self.audit_seen
         events.extend(('decision',dict(session=journal.session,index=seq-1,decision=(order_id,reason))) for seq,order_id,reason in rows)
-        if not events: return
+        if not events: return False
         pending=self.pending+events
         atomic_write(self.journal,canonical(pending))
-        self.pending=pending; self.audit_seen=sequence; self.fill_offset=len(r.sim.fills)
+        self.pending=pending; self.audit_seen=sequence; self.fill_offset+=len(new_fills)
+        return True
+    def drain(self):
+        # Flush outside the control lock; never advance the durable cursor
+        # before the corresponding PostgreSQL records have committed.
+        self.flush()
+        while True:
+            with self.lock:
+                collected=self.collect()
+            if not collected: return
+            self.flush()
     def archive_failure(self,exc):
         with self.lock:
             self.db_ok=False
@@ -52,17 +66,14 @@ class Admin(Dashboard):
         # The worker exclusively owns pending events and archive cursors.
         # Database waits must not hold the engine control lock.
         try:
-            self.flush()
-            with self.lock: self.collect()
-            self.flush()
+            self.drain()
             self.archive.record('health',{'mode':'offline_paper'})
             with self.lock: self.db_ok=True
         except Exception as exc:
             self.archive_failure(exc)
         super().step()
         try:
-            with self.lock: self.collect()
-            self.flush()
+            self.drain()
         except Exception as exc:
             self.archive_failure(exc)
     def action(self,action):

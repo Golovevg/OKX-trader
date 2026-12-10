@@ -36,9 +36,10 @@ class DecisionJournal:
     def acknowledged(self):
         with self.transaction(write=False) as c:
             return c.execute("SELECT ack FROM metadata WHERE id=1").fetchone()[0]
-    def after(self,seq):
+    def after(self,seq,*,limit=1000):
+        if type(limit) is not int or limit<1: raise ValueError('invalid archive batch size')
         with self.transaction(write=False) as c:
-            rows=c.execute("SELECT seq,order_id,reason FROM decisions WHERE seq>? ORDER BY seq",(seq,)).fetchall()
+            rows=c.execute("SELECT seq,order_id,reason FROM decisions WHERE seq>? ORDER BY seq LIMIT ?",(seq,limit)).fetchall()
             if any(reason is None for _,_,reason in rows): raise ValueError('unconfirmed decision requires recovery')
             return rows
     def acknowledge(self,seq):

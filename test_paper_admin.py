@@ -102,7 +102,7 @@ class AdminTests(unittest.TestCase):
   with scanner.journal.transaction() as conn:
    conn.executemany("INSERT INTO decisions(order_id,reason) VALUES (?,?)",[(str(i),'reserved') for i in range(1005)])
   scanner.audit=[('1004','reserved')]
-  self.c.collect(); self.c.flush()
+  self.c.drain()
   decisions=[p for k,p in self.a.events if k=='decision']
   self.assertEqual(len(decisions),1005)
   self.assertEqual([p['index'] for p in decisions],list(range(1005)))
@@ -124,3 +124,29 @@ class AdminTests(unittest.TestCase):
   journal.acknowledge(10000)
   journal.acknowledge(10000)
   self.assertEqual(journal.after(10000),[])
+
+ def test_archive_batches_mixed_fills_and_decisions_without_loss(self):
+  from decimal import Decimal as D
+  from execution_sim import Order
+  from unittest.mock import patch
+  self.c.ARCHIVE_BATCH=3
+  r=self.c.runtime
+  r.sim.submit(Order('test','BTC',1,D(5),0))
+  for t in range(1,6): r.sim.tick('BTC',t,D(99),D(100),D(1))
+  scanner=self.c.cycle.scanner
+  for i in range(7):
+   scanner.finish_decision(scanner.begin_decision(str(i)),str(i),'reserved')
+  sizes=[]
+  original=self.c.flush
+  def flush():
+   sizes.append(len(self.c.pending))
+   return original()
+  with patch.object(self.c,'flush',side_effect=flush): self.c.drain()
+  self.assertLessEqual(max(sizes),3)
+  self.assertEqual(self.c.fill_offset,5)
+  self.assertEqual(scanner.journal.acknowledged(),7)
+  self.assertEqual(len([v for k,v in self.a.events if k=='fill']),5)
+  self.assertEqual([v['index'] for k,v in self.a.events if k=='decision'],list(range(7)))
+  self.assertEqual(json.loads(self.c.journal.read_text()),[])
+  self.c.drain()
+  self.assertEqual(len(self.a.events),12)
