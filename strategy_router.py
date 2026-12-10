@@ -35,6 +35,7 @@ class Scanner:
         self.rules = tuple(rules)
         self.seen = set()
         self.audit = []
+        self.history_cache = {}
         keys = [(r.instrument,r.strategy,r.interval_ms) for r in self.rules]
         self.minimum={(r.instrument,r.strategy,r.interval_ms):required_bars(r.strategy,**r.parameters) for r in self.rules}
         if len(set(keys)) != len(keys) or any(type(r.interval_ms) is not int or r.interval_ms <= 0 or not positive(r.reward) for r in self.rules):
@@ -51,6 +52,28 @@ class Scanner:
             if not 0 <= now-q.timestamp <= self.runtime.risk.limits.max_age_ms or not positive(q.bid) or not positive(q.ask) or q.bid > q.ask: continue
             # Bar timestamp is opening time; never inspect a future/unclosed bar.
             closed = [x for x in rows if int(x[0])+r.interval_ms <= now]
+            if not closed: continue
+            # Keep the original seed across overlapping polling windows.
+            # A gap or revision invalidates the run instead of silently reseeding.
+            stream=(r.instrument,r.interval_ms)
+            previous=self.history_cache.get(stream,[])
+            incoming={int(x[0]):tuple(x) for x in closed}
+            if len(incoming)!=len(closed) or any(str(x[8])!='1' for x in closed):
+                raise ValueError('invalid closed history')
+            if previous:
+                last=int(previous[-1][0])
+                if max(incoming)<last or min(incoming)>last+r.interval_ms:
+                    raise ValueError('history continuity lost')
+                for x in previous:
+                    t=int(x[0])
+                    if t in incoming and tuple(x)!=incoming[t]:
+                        raise ValueError('closed candle revised')
+                closed=previous+[x for t,x in sorted(incoming.items()) if t>last]
+            else:
+                closed=[x for _,x in sorted(incoming.items())]
+            if any(int(b[0])-int(a[0]) != r.interval_ms for a,b in zip(closed,closed[1:])):
+                raise ValueError('history continuity lost')
+            self.history_cache[stream]=closed
             if len(closed)<self.minimum[(r.instrument,r.strategy,r.interval_ms)]:continue
             s = signals(closed,r.strategy,**r.parameters)[-1]
             end = s.ts+r.interval_ms
