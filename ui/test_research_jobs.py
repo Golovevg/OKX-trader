@@ -111,3 +111,18 @@ class ResearchJobsTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):retry(ident)
         self.assertEqual({x["id"] for x in jobs()},{ident})
         self.assertEqual({x.name for x in (self.root/"results").iterdir()},{ident})
+
+    def test_recover_orphan_manifest(self):
+        self.prepare()
+        ident=enqueue(self.plan["id"])["id"]
+        root=self.root/"results"
+        orphan=root/("a"*32)
+        orphan.mkdir()
+        (orphan/"manifest.json").write_text("{}")
+        unknown=root/("b"*32)
+        unknown.mkdir()
+        (unknown/"result.json").write_text("{}")
+        recover()
+        self.assertFalse(orphan.exists())
+        self.assertTrue((root/ident/"manifest.json").is_file())
+        self.assertTrue((unknown/"result.json").is_file())
