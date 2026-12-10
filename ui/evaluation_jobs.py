@@ -2,16 +2,15 @@
 import json
 import uuid
 import time
-from contextlib import closing
 from datetime import datetime,timezone
-from research_jobs import db,job_dir,inputs,event,freeze_inputs
+from research_jobs import job_dir,inputs,event,freeze_inputs,queue_transaction,create_job_directory
 from evaluation_protocol import freeze,SCENARIOS
 from okx_reference import timestamp
 
 def enqueue_evaluation(ident,kind,scenario):
     if kind not in ("stress","holdout") or scenario not in SCENARIOS or (kind=="holdout" and scenario!="baseline"):
         raise ValueError("Invalid evaluation mode")
-    with closing(db()) as c,c:
+    with queue_transaction() as (c,created):
         c.execute("CREATE TABLE IF NOT EXISTS evaluation_seals (lock_hash TEXT PRIMARY KEY, job_id TEXT NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS holdout_windows (instrument TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, job_id TEXT NOT NULL, PRIMARY KEY(instrument,start_ms,end_ms))")
         c.execute("BEGIN IMMEDIATE")
@@ -58,7 +57,7 @@ def enqueue_evaluation(ident,kind,scenario):
             c.execute("INSERT INTO evaluation_seals VALUES (?,?)",(lock["sha256"],new))
         manifest={"mode":"scenario","start":iso(start),"end":iso(end),"holdout_start":f["holdout_start"],"instruments":instruments,"candidates":[f["candidate"]],"settings":{"initial":f["initial"],"warmup":f["warmup"]},"limits":f["limits"],"evaluation":{"kind":kind,"scenario":scenario,"lock":lock,"source_job":ident}}
         freeze_inputs(manifest)
-        dest=job_dir()/new;dest.mkdir(parents=True,exist_ok=False)
+        dest=create_job_directory(new,created)
         (dest/"manifest.json").write_text(json.dumps(manifest,allow_nan=False))
         now=time.time()
         c.execute("INSERT INTO research_jobs VALUES (?,?,?,?,?,?,?)",(new,row[0],"queued",now,now,None,None))
