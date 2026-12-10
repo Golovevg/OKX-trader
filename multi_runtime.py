@@ -1,13 +1,13 @@
 """Offline multi-instrument coordinator, single writer, fail-closed recovery."""
 from continuous_runtime import *
-from risk_engine import Exposure
+from risk_engine import Exposure, Limits
 from financial_model import funding
 
 class MultiRuntime(ContinuousRuntime):
-    def __init__(self,path,store,capital,max_positions=10):
+    def __init__(self,path,store,capital,max_positions=10,*,limits=Limits()):
         if type(max_positions) is not int or max_positions<1: raise ValueError('max_positions')
         self.path=Path(path); self.store=store; self.lock=RLock(); self.max_positions=max_positions
-        self.risk=RiskEngine(); self.sim=ExecutionSimulator(); self.ledger=Ledger(capital)
+        self.risk=RiskEngine(limits); self.sim=ExecutionSimulator(); self.ledger=Ledger(capital)
         self.cash_events={}; self.meta={}; self.marks={}; self.peak=capital; self.recovered=False
         backup=self.path.with_name(self.path.name+'.bak')
         if self.path.exists() or backup.exists():
@@ -16,6 +16,8 @@ class MultiRuntime(ContinuousRuntime):
                     s=self.read(p); sim=decode(s['sim'].encode()); ledger=Ledger.replay(capital,sim)
                     if D(s['capital'])!=capital: raise ValueError('capital mismatch')
                     marks={k:D(v) for k,v in s['marks'].items()}; meta=s['meta']; peak=D(s['peak'])
+                    if not peak.is_finite() or peak<capital: raise ValueError('invalid peak')
+                    if type(s.get('clean_shutdown',False)) is not bool: raise ValueError('invalid shutdown seal')
                     if any(v.quantity and k not in meta for k,v in ledger.positions.items()): raise ValueError('missing metadata')
                     ledger.account(marks,{k:D(v['leverage']) for k,v in meta.items()})
                     events=s.get('cash_events',{})
@@ -24,27 +26,35 @@ class MultiRuntime(ContinuousRuntime):
                     self.sim=sim; self.ledger=ledger; self.meta=meta; self.marks=marks; self.peak=peak; self.recovered=True; self.risk.halted=True
                     # Only a verified primary checkpoint explicitly sealed at a flat,
                     # paused, non-halted shutdown can resume without manual recovery.
-                    if p==self.path and s.get('clean_shutdown') is True and not meta and not marks and not any(v.quantity for v in ledger.positions.values()) and all(o.status in ('filled','cancelled') for o in sim.orders.values()) and peak.is_finite() and peak>=capital and self.account()['equity']>0:
+                    if p==self.path and s.get('clean_shutdown') is True and not meta and not marks and not any(v.quantity for v in ledger.positions.values()) and all(o.status in ('filled','cancelled') for o in sim.orders.values()) and self.store.status().get('paused') is True and s.get('risk_limits')==self.limit_identity() and self.healthy_account():
                         self.sim.halted=False; self.risk.halted=False; self.recovered=False
                     break
                 except (OSError,ValueError,KeyError,TypeError,ArithmeticError): continue
             else: raise ValueError('no valid checkpoint')
             # Repair primary without replacing the last valid backup.
             if p==backup: atomic_write(self.path,backup.read_bytes())
-        else: self.persist()
+        else:
+            self.persist()
+            self.persist()  # establish both durable copies for a new session
         # Consume the clean seal before allowing any activity. A crash on this
         # session must not be mistaken for another orderly shutdown.
         if self.path.exists() and not self.recovered and not self.risk.halted:
             self.persist()
+    def limit_identity(self):
+        from dataclasses import asdict
+        return {k:str(v) if isinstance(v,D) else v for k,v in asdict(self.risk.limits).items()}
+    def healthy_account(self):
+        a=self.account()
+        return all(a[k].is_finite() for k in ('equity','free_margin')) and self.peak.is_finite() and self.peak>=a['equity']>self.peak*(1-self.risk.limits.drawdown) and a['free_margin']>=0
     @staticmethod
     def read(path):
         e=json.loads(path.read_bytes()); s=e['state']
         if s['version']!=1 or hashlib.sha256(canonical(s)).hexdigest()!=e['sha256']: raise ValueError('checksum')
         return s
     def persist(self,*,clean_shutdown=False):
-        if clean_shutdown and (self.store.status().get('paused') is not True or self.risk.halted or self.sim.halted or self.meta or self.marks or self.risk.pending or any(p.quantity for p in self.ledger.positions.values()) or any(o.status not in ('filled','cancelled') for o in self.sim.orders.values())):
+        if clean_shutdown and (self.store.status().get('paused') is not True or self.risk.halted or self.sim.halted or self.meta or self.marks or self.risk.pending or any(p.quantity for p in self.ledger.positions.values()) or any(o.status not in ('filled','cancelled') for o in self.sim.orders.values()) or not self.healthy_account()):
             raise ValueError('clean shutdown requires paused flat healthy engine')
-        s=dict(version=1,clean_shutdown=clean_shutdown,cash_events=self.cash_events,capital=str(self.ledger.capital),sim=encode(self.sim).decode(),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
+        s=dict(version=1,clean_shutdown=clean_shutdown,risk_limits=self.limit_identity(),cash_events=self.cash_events,capital=str(self.ledger.capital),sim=encode(self.sim).decode(),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
         try:
             if self.path.exists():
                 old=self.path.read_bytes()
