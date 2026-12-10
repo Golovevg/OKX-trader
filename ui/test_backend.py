@@ -63,6 +63,17 @@ class ShellTests(unittest.TestCase):
             bridge.return_value={"mode":"offline_paper","paused":True,"halted":False,"live_trading":False}
             self.assertTrue(self.client.get("/api/engine/paper/control").json()["available"])
 
+    def test_managed_launch_disabled_by_default(self):
+        from unittest.mock import patch
+        client=TestClient(app,base_url="http://127.0.0.1:8080")
+        headers={"Origin":"http://127.0.0.1:8080","X-Paper-Control":"1"}
+        with patch.dict("os.environ",{"OKX_PAPER_MANAGED":"0"}),patch("backend.subprocess.Popen") as popen:
+            self.assertEqual(client.post("/api/engine/paper/control/launch",headers=headers).status_code,503)
+            self.assertEqual(client.post("/api/engine/demo/control/launch",headers=headers).status_code,409)
+            self.assertEqual(client.post("/api/engine/live/control/launch",headers=headers).status_code,409)
+            self.assertEqual(client.post("/api/engine/paper/control/launch").status_code,403)
+            popen.assert_not_called()
+
     def test_no_trade_route(self):
         self.assertEqual(self.client.post("/api/trade").status_code, 404)
 
