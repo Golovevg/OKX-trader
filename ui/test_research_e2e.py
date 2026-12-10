@@ -32,8 +32,8 @@ class ResearchE2E(unittest.TestCase):
             for i in range(864+extra):
                 if missing and i==100:continue
                 w.writerow([self.start+i*300000,"100","100","100","100","1","1","100","1"])
-    def submit(self):
-        p=self.client.post("/api/experiments",json={"name":"Synthetic flat E2E","strategy":"momentum","assets":["BTC"],"timeframes":["5m"],"markets":["SPOT"],"risks_pct":[0.5],"start":"2025-01-01","validation_start":"2025-01-03","holdout_start":"2025-01-04","end_exclusive":"2025-01-05"})
+    def submit(self,**changes):
+        p=self.client.post("/api/experiments",json={**{"name":"Synthetic flat E2E","strategy":"momentum","assets":["BTC"],"timeframes":["5m"],"markets":["SPOT"],"risks_pct":[0.5],"start":"2025-01-01","validation_start":"2025-01-03","holdout_start":"2025-01-04","end_exclusive":"2025-01-05"},**changes})
         self.assertEqual(p.status_code,201,p.text)
         r=self.client.post("/api/experiments/"+p.json()["id"]+"/run")
         self.assertEqual(r.status_code,202,r.text)
@@ -66,3 +66,30 @@ class ResearchE2E(unittest.TestCase):
         self.submit()
         self.assertTrue(run_one())
         self.assertEqual(self.client.get("/api/jobs").json()[0]["status"],"failed")
+
+    def test_combination_modes(self):
+        self.candles()
+        for mode in ("AND","OR","weighted"):
+            c=self.client.post("/api/combinations",json={"name":mode,"mode":mode,"components":[{"strategy":"momentum","timeframe":"5m"},{"strategy":"donchian","timeframe":"5m"}]})
+            self.assertEqual(c.status_code,201,c.text)
+            ident=self.submit(strategy="combination",combination_id=c.json()["id"])
+            self.assertTrue(run_one())
+            j=next(x for x in self.client.get("/api/jobs").json() if x["id"]==ident)
+            self.assertEqual(j["status"],"completed",j)
+            self.assertEqual(Decimal(j["summary"]["final"]),Decimal("100"))
+    def test_batch_runs(self):
+        self.candles()
+        self.submit(risks_pct=[0.25,0.5,1,1.5,2])
+        for _ in range(5):self.assertTrue(run_one())
+        self.assertFalse(run_one())
+        js=self.client.get("/api/jobs").json()
+        self.assertEqual(len(js),5)
+        self.assertTrue(all(j["status"]=="completed" for j in js),js)
+        self.assertEqual({Decimal(j["summary"]["risk_pct"]) for j in js},{Decimal(str(x)) for x in (.25,.5,1,1.5,2)})
+    def test_grid_runs(self):
+        self.candles()
+        self.submit(parameter_grid={"momentum":{"lookback":{"start":10,"end":20,"step":5}}})
+        self.assertTrue(run_one())
+        j=self.client.get("/api/jobs").json()[0]
+        self.assertEqual(j["status"],"completed",j)
+        self.assertEqual(j["summary"]["candidate_count"],3)

@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from combinations import connect
 from strategy_catalog import catalog
+from parameter_grid import expand
 
 Asset = Literal["BTC","ETH","SOL","BNB","XRP","DOT","LINK"]
 Frame = Literal["5m","15m","1H","4H","1Dutc"]
@@ -25,6 +26,7 @@ class Experiment(BaseModel):
     validation_start: date = date(2025,9,1)
     holdout_start: date = date(2026,1,1)
     method: Literal["single","grid","walk_forward","stress"] = "walk_forward"
+    parameter_grid: dict[str,dict[str,dict[str,float]]] = Field(default_factory=dict)
     capital: Annotated[float, Field(gt=0,le=1e9,allow_inf_nan=False)] = 100
     risks_pct: Annotated[list[Risk], Field(min_length=1,max_length=5)] = [0.25,0.5,1,1.5,2]
     max_leverage: Annotated[float,Field(ge=1,le=10,allow_inf_nan=False)] = 10
@@ -41,6 +43,9 @@ class Experiment(BaseModel):
                 raise ValueError("duplicate selection")
         if (self.strategy=="combination") != (self.combination_id is not None):
             raise ValueError("combination reference required only for combination")
+        if self.parameter_grid:
+            if self.strategy=="combination" or self.method!="walk_forward":raise ValueError("Grid requires base-strategy walk-forward")
+            expand(self.strategy,self.timeframes,self.parameter_grid)
         return self
 
 def db():
@@ -69,6 +74,7 @@ def save_experiment(plan: Experiment):
         payload["data_verified"]=False
         payload["cost_model"]="scenario_pending"
         payload["base_variants"]=len(plan.assets)*len(plan.markets)*len(plan.risks_pct)*(1 if plan.strategy=="combination" else len(plan.timeframes)*(4 if plan.strategy=="all" else 1))
+        payload["candidate_count"]=1 if plan.strategy=="combination" else len(expand(plan.strategy,plan.timeframes,plan.parameter_grid))
         encoded=json.dumps(payload,ensure_ascii=False,sort_keys=True,separators=(",",":"),allow_nan=False)
         ident=hashlib.sha256(encoded.encode()).hexdigest()
         conn.execute("INSERT OR IGNORE INTO experiments VALUES (?,?,?)",(ident,datetime.now(timezone.utc).isoformat(),encoded))

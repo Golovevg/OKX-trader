@@ -10,6 +10,7 @@ from pathlib import Path
 from decimal import Decimal
 from experiments import db as experiment_db
 from strategy_catalog import catalog
+from parameter_grid import expand
 
 def db():
     c=experiment_db()
@@ -42,7 +43,7 @@ def manifest_for(plan, root=None):
     if combo:
         candidates=[{"components":[{"bar":c["timeframe"],"strategy":c["strategy"],"params":c["parameters"],"weight":c["weight"]} for c in combo["components"]],"mode":combo["mode"],"threshold":combo["threshold"],"conflict":combo["conflict"]}]
     else:
-        candidates=[[{"bar":f,"strategy":k,"params":{p["id"]:p["default"] for p in known[k]["parameters"]}}] for f in plan["timeframes"] for k in ids]
+        candidates=expand(plan["strategy"],plan["timeframes"],plan.get("parameter_grid",{}))
     if plan["strategy_versions"]!={k:known[k]["version"] for k in ids}:
         raise ValueError("Strategy version mismatch; save a new experiment")
     from datetime import date
@@ -52,6 +53,8 @@ def manifest_for(plan, root=None):
     warmup=max(200*{"5m":1,"15m":3,"1H":12,"4H":48,"1Dutc":288}[f] for f in plan["timeframes"])
     if combo:
         warmup=max(warmup,max((max([200]+[v for k,v in c["parameters"].items() if k!="atr_mult"])+1)*{"5m":1,"15m":3,"1H":12,"4H":48,"1Dutc":288}[c["timeframe"]] for c in combo["components"]))
+    if plan.get("parameter_grid"):
+        warmup=max(warmup,max((max([200]+[v for k,v in c["params"].items() if k!="atr_mult"])+1)*{"5m":1,"15m":3,"1H":12,"4H":48,"1Dutc":288}[c["bar"]] for group in candidates for c in group))
     train=(validation-start).days*288-warmup
     test=min(30*288,(holdout-validation).days*288)
     if train<2 or test<2: raise ValueError("Insufficient warmup/training interval")
@@ -132,7 +135,7 @@ def run_one():
         if curve and sampled[-1]!=curve[-1]:sampled.append(curve[-1])
         summary={"mode":"scenario_only","risk_pct":str(Decimal(payload["manifest"]["limits"]["risk"])*100),"initial":str(r["initial"]),"final":str(r["final"]),
                  "max_dd":str(r["max_dd"]),"sharpe":r["sharpe"],"halted":r["halted"],
-                 "folds":len(r["folds"]),"selected_folds":sum(f["selected"] is not None for f in r["folds"]),
+                 "candidate_count":len(payload["manifest"]["candidates"]),"folds":len(r["folds"]),"selected_folds":sum(f["selected"] is not None for f in r["folds"]),
                  "equity":[[t,str(v)] for t,v in sampled],"warnings":payload["warnings"]}
         finish(ident,"completed",summary=summary)
     except Exception as exc:

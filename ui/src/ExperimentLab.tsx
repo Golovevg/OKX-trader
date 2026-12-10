@@ -25,6 +25,14 @@ export function ExperimentLab(){
  const [end,setEnd]=useState("2026-12-09");
  const [method,setMethod]=useState("walk_forward");
  const [capital,setCapital]=useState(100);
+ const [gridEnabled,setGridEnabled]=useState(false);
+ const [gridParam,setGridParam]=useState("lookback");
+ const [gridStart,setGridStart]=useState(10);
+ const [gridEnd,setGridEnd]=useState(30);
+ const [gridStep,setGridStep]=useState(10);
+ const gridNames:Record<string,string[]>={momentum:["lookback","atr_n","atr_mult"],donchian:["entry","exit","atr_n","atr_mult"],ema_trend:["fast","slow","atr_n","atr_mult"],pullback:["fast","slow","exit","atr_n","atr_mult"]};
+ const gridActive=gridEnabled&&!!gridNames[strategy]&&method==="walk_forward";
+ const param=gridNames[strategy]?.includes(gridParam)?gridParam:gridNames[strategy]?.[0];
  const [message,setMessage]=useState("");
  const [ready,setReady]=useState(false);
  const [busy,setBusy]=useState(false);
@@ -45,7 +53,7 @@ export function ExperimentLab(){
  async function save(){
    setBusy(true);setMessage("");
    try{
-     const response=await fetch("/api/experiments",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,strategy,combination_id:strategy==="combination"?combo:null,assets:a,timeframes:tf,markets,start,end_exclusive:end,validation_start:validation,holdout_start:holdout,method,capital,risks_pct:risk})});
+     const response=await fetch("/api/experiments",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,strategy,combination_id:strategy==="combination"?combo:null,assets:a,timeframes:tf,markets,start,end_exclusive:end,validation_start:validation,holdout_start:holdout,method,capital,risks_pct:risk,parameter_grid:gridActive?{[strategy]:{[param]:{start:gridStart,end:gridEnd,step:gridStep}}}:{}})});
      if(!response.ok){setMessage("План отклонён. Проверьте даты, параметры и комбинацию.");return;}
      const item:Plan=await response.json();setPlans(old=>[item,...old.filter(x=>x.id!==item.id)]);setMessage("Черновик сохранён. Вычисления не запущены.");
    }catch{setMessage("Ошибка сохранения.");}finally{setBusy(false);}
@@ -63,6 +71,7 @@ export function ExperimentLab(){
      {[[start,setStart,"Начало"],[validation,setValidation,"Начало валидации"],[holdout,setHoldout,"Начало независимого теста"],[end,setEnd,"Конец (не включительно)"]].map(([v,set,t])=><label key={String(t)}>{String(t)}<input type="date" value={String(v)} onChange={e=>(set as (x:string)=>void)(e.target.value)}/></label>)}
    </fieldset>
    <label>Метод<select value={method} onChange={e=>setMethod(e.target.value)}>{methods.map(([id,t])=><option key={id} value={id}>{t}</option>)}</select></label>
+   {gridNames[strategy]&&method==="walk_forward"&&<fieldset><legend>Оптимизация параметра</legend><label><input type="checkbox" checked={gridEnabled} onChange={e=>setGridEnabled(e.target.checked)}/> Включить сетку</label>{gridActive&&<><label>Параметр<select value={param} onChange={e=>setGridParam(e.target.value)}>{gridNames[strategy].map(p=><option key={p}>{p}</option>)}</select></label><label>От<input type="number" value={gridStart} onChange={e=>setGridStart(Number(e.target.value))}/></label><label>До<input type="number" value={gridEnd} onChange={e=>setGridEnd(Number(e.target.value))}/></label><label>Шаг<input type="number" value={gridStep} onChange={e=>setGridStep(Number(e.target.value))}/></label><p>До 64 кандидатов на задание, выбор только по обучающим окнам.</p></>}</fieldset>}
    <label>Начальный капитал, USDT<input type="number" min="1" value={capital} onChange={e=>setCapital(Number(e.target.value))}/></label>
    <fieldset><legend>Риск на сделку, %</legend><div className="tabs">{risks.map(v=><button type="button" disabled={strategy==="combination"} key={v} aria-pressed={risk.includes(v)} onClick={()=>toggle(r,v,setR)}>{v}</button>)}</div></fieldset>
    <p>Плечо не более 10x · Лимит просадки 15% · Учёт издержек требует проверенных входных данных.</p>
