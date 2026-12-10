@@ -60,7 +60,7 @@ class Console:
             self.applied_revision=saved['revision']
         if self.config.get('specifications_verified') is not True: raise ValueError('verify contract specifications before running')
         self.gate=Gate(); self.runtime=MultiRuntime(p/'state.json',self.gate,capital,self.config['max_positions']); self.runtime.risk.limits=limits
-        self.cycle=PaperCycle(self.runtime,rules,specs,p/'report.json'); self.lock=threading.RLock(); self.report=None; self.error=None; self.token=secrets.token_urlsafe(32)
+        self.cycle=PaperCycle(self.runtime,rules,specs,p/'report.json'); self.lock=self.cycle.lock; self.report=None; self.error=None; self.token=secrets.token_urlsafe(32)
         self.worker_thread=None; self.stop_requested=threading.Event(); self.clean_stop_requested=False
         self.bridge_token=os.getenv('OKX_PAPER_BRIDGE_TOKEN')
         if self.bridge_token is not None and len(self.bridge_token)<32: raise ValueError('bridge token too short')
@@ -95,6 +95,7 @@ class Console:
             atomic_write(self.settings_path,canonical(dict(state=saved,sha256=hashlib.sha256(canonical(saved)).hexdigest())))
             self.runtime.risk.limits=limits; self.cycle.specs=specs; self.config=config
             self.applied_revision=draft['revision']
+            self.cycle.generation+=1
             self.publish_control_observation()
             return self.control_state()
     def action(self,action):
@@ -119,6 +120,7 @@ class Console:
                     Path(self.cycle.report).unlink(missing_ok=True)
                     raise
             else: raise ValueError('unknown action')
+            self.cycle.generation+=1
             self.report=None  # prior cycle no longer describes current controls
             self.publish_control_observation()
     def publish_control_observation(self):
@@ -132,8 +134,15 @@ class Console:
             raise
     def step(self):
         with self.lock:
-            try: self.report=self.cycle.step(); self.error=None
-            except Exception as e:
+            cycle=self.cycle
+            generation=cycle.generation
+        try:
+            report=cycle.step()
+            with self.lock:
+                if cycle is self.cycle and generation==cycle.generation:
+                    self.report=report; self.error=None
+        except Exception as e:
+            with self.lock:
                 self.gate.paused=True; self.runtime.risk.halted=True; self.report=None; self.error=type(e).__name__
                 for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
                 try:
@@ -174,6 +183,7 @@ class Console:
             if not self.gate.paused or self.runtime.meta or self.runtime.risk.pending:
                 raise ValueError('pause and reconcile all positions before shutdown')
             self.clean_stop_requested=True
+            self.cycle.generation+=1
             self.stop_requested.set()
             return self.control_state()
 
