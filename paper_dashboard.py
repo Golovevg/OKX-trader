@@ -1,9 +1,10 @@
 """Local dashboard extension. No live trading or external web assets."""
-import argparse, html, json, threading, time
+import argparse, html, json
+from copy import deepcopy
 from pathlib import Path
 from decimal import Decimal as D
 from http.server import ThreadingHTTPServer
-from paper_console import Console, handler, load, exclusive_state
+from paper_console import Console, handler, exclusive_state
 from paper_analytics import trade_stats, daily_sharpe
 from recovery import atomic_write, canonical
 from okx_data import public_get
@@ -44,7 +45,7 @@ class Dashboard(Console):
         super().step()
         with self.lock:
             if self.report and not self.report['error'] and not self.error:
-                t=self.report['timestamp']; e=str(self.runtime.account()['equity']); peak=str(self.runtime.peak)
+                t=self.report['timestamp']; e=self.report['account']['equity']; peak=self.report['peak']
                 if not self.history or t>self.history[-1][0]:
                     self.history=compact_history(self.history+[[t,e,peak]])
                     atomic_write(self.history_path,canonical(self.history))
@@ -54,7 +55,6 @@ class Dashboard(Console):
             key=(id(self.runtime.sim),len(self.runtime.sim.fills))
             if key!=self._stats_key:
                 self._stats=trade_stats(self.runtime); self._stats_key=key
-            from copy import deepcopy
             s['analytics']=deepcopy(self._stats); s['sharpe']=daily_sharpe([(t,e) for t,e,p in self.history]); s['history']=deepcopy(self.history[-HISTORY_RECENT:]); return s
 
 def render(s,token):
