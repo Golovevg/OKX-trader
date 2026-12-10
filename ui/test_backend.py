@@ -4,7 +4,7 @@ from backend import app
 
 class ShellTests(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(app)
+        self.client = TestClient(app,client=("127.0.0.1",50000))
 
     def test_health(self):
         r = self.client.get("/api/health")
@@ -40,7 +40,7 @@ class ShellTests(unittest.TestCase):
     def test_paper_control_local_only(self):
         from unittest.mock import patch
         from fastapi.testclient import TestClient
-        client=TestClient(app,base_url="http://127.0.0.1:8080")
+        client=TestClient(app,base_url="http://127.0.0.1:8080",client=("127.0.0.1",50000))
         with patch("backend.paper_bridge",return_value={"mode":"offline_paper","paused":True,"halted":False,"live_trading":False}) as bridge:
             self.assertEqual(client.post("/api/paper/control/pause").status_code,403)
             headers={"Origin":"http://127.0.0.1:8080","X-Paper-Control":"1"}
@@ -65,7 +65,7 @@ class ShellTests(unittest.TestCase):
 
     def test_managed_launch_disabled_by_default(self):
         from unittest.mock import patch
-        client=TestClient(app,base_url="http://127.0.0.1:8080")
+        client=TestClient(app,base_url="http://127.0.0.1:8080",client=("127.0.0.1",50000))
         headers={"Origin":"http://127.0.0.1:8080","X-Paper-Control":"1"}
         with patch.dict("os.environ",{"OKX_PAPER_MANAGED":"0"}),patch("backend.subprocess.Popen") as popen:
             self.assertEqual(client.post("/api/engine/paper/control/launch",headers=headers).status_code,503)
@@ -91,7 +91,7 @@ class ShellTests(unittest.TestCase):
             console.bridge_token="x"*40
             with ThreadingHTTPServer(("127.0.0.1",0),handler(console)) as server:
                 thread=Thread(target=server.serve_forever,daemon=True);thread.start()
-                client=TestClient(app,base_url="http://127.0.0.1:8080")
+                client=TestClient(app,base_url="http://127.0.0.1:8080",client=("127.0.0.1",50000))
                 headers={"Origin":"http://127.0.0.1:8080","X-Paper-Control":"1"}
                 endpoint="/api/engine/paper/control"
                 try:
@@ -113,7 +113,7 @@ class ShellTests(unittest.TestCase):
 
     def test_demo_observation_is_opt_in_and_local(self):
         from unittest.mock import patch
-        client=TestClient(app,base_url="http://127.0.0.1:8080")
+        client=TestClient(app,base_url="http://127.0.0.1:8080",client=("127.0.0.1",50000))
         endpoint="/api/engine/demo/account"
         headers={"X-Paper-Control":"1"}
         env={"OKX_DEMO_READ_ENABLED":"1","OKX_DEMO_API_KEY":"test","OKX_DEMO_API_SECRET":"test","OKX_DEMO_API_PASSPHRASE":"test"}
@@ -130,7 +130,7 @@ class ShellTests(unittest.TestCase):
 
     def test_stale_revision_rejected_before_bridge(self):
         from unittest.mock import patch
-        client=TestClient(app,base_url="http://127.0.0.1:8080")
+        client=TestClient(app,base_url="http://127.0.0.1:8080",client=("127.0.0.1",50000))
         headers={"Origin":"http://127.0.0.1:8080","X-Paper-Control":"1","X-Config-Revision":"1"}
         with patch("backend.load_trading_config",return_value={"allocation_complete":True,"draft":{"mode":"paper","revision":2}}),patch("backend.paper_bridge") as bridge:
             self.assertEqual(client.post("/api/engine/paper/control/apply",headers=headers).status_code,409)
@@ -138,6 +138,18 @@ class ShellTests(unittest.TestCase):
 
     def test_no_trade_route(self):
         self.assertEqual(self.client.post("/api/trade").status_code, 404)
+
+    def test_remote_peer_cannot_spoof_local_headers(self):
+        from unittest.mock import patch
+        remote=TestClient(app,base_url="http://127.0.0.1:8080",client=("192.0.2.10",50000))
+        headers={"Origin":"http://127.0.0.1:8080","X-Paper-Control":"1","X-Forwarded-For":"127.0.0.1"}
+        with patch("backend.paper_bridge") as bridge,patch("backend.launch_paper") as launch,patch("demo_adapter.read_demo_account") as read:
+            for action in ("start","pause","emergency","apply","shutdown","launch"):
+                self.assertEqual(remote.post("/api/engine/paper/control/"+action,headers=headers).status_code,403)
+            self.assertEqual(remote.get("/api/engine/paper/control",headers=headers).status_code,403)
+            self.assertEqual(remote.get("/api/paper/control",headers=headers).status_code,403)
+            self.assertEqual(remote.get("/api/engine/demo/account",headers=headers).status_code,403)
+            bridge.assert_not_called(); launch.assert_not_called(); read.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
