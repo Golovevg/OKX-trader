@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from decimal import Decimal as D
-from strategies import signals,required_bars
+from strategies import StrategyState,required_bars
 from risk_engine import Request
 from execution_sim import positive
 
@@ -30,7 +30,6 @@ class Quote:
     leverage: D
 
 class Scanner:
-    # Bound the replay cache until a persistent incremental kernel is qualified.
     MAX_HISTORY_ROWS = 10000
     def __init__(self, runtime, rules):
         self.runtime = runtime
@@ -38,6 +37,7 @@ class Scanner:
         self.seen = set()
         self.audit = []
         self.history_cache = {}
+        self.states = {}
         keys = [(r.instrument,r.strategy,r.interval_ms) for r in self.rules]
         self.minimum={(r.instrument,r.strategy,r.interval_ms):required_bars(r.strategy,**r.parameters) for r in self.rules}
         if len(set(keys)) != len(keys) or any(type(r.interval_ms) is not int or r.interval_ms <= 0 or not positive(r.reward) for r in self.rules):
@@ -55,34 +55,38 @@ class Scanner:
             # Bar timestamp is opening time; never inspect a future/unclosed bar.
             closed = [x for x in rows if int(x[0])+r.interval_ms <= now]
             if not closed: continue
-            # Keep the original seed across overlapping polling windows.
-            # A gap or revision invalidates the run instead of silently reseeding.
-            stream=(r.instrument,r.interval_ms)
+            stream=(r.instrument,r.strategy,r.interval_ms)
             previous=self.history_cache.get(stream,[])
             incoming={int(x[0]):tuple(x) for x in closed}
             if len(incoming)!=len(closed) or any(str(x[8])!='1' for x in closed):
                 raise ValueError('invalid closed history')
+            ordered=[x for _,x in sorted(incoming.items())]
+            if any(int(b[0])-int(a[0]) != r.interval_ms for a,b in zip(ordered,ordered[1:])):
+                raise ValueError('history continuity lost')
+            if len(ordered)>self.MAX_HISTORY_ROWS:
+                raise ValueError('strategy history capacity exceeded; reconciliation required')
+            state=self.states.get(stream)
+            if state is None:
+                state=StrategyState(r.strategy,**r.parameters)
             if previous:
-                last=int(previous[-1][0])
+                last=state.prev_ts
                 if max(incoming)<last or min(incoming)>last+r.interval_ms:
                     raise ValueError('history continuity lost')
                 for x in previous:
                     t=int(x[0])
                     if t in incoming and tuple(x)!=incoming[t]:
                         raise ValueError('closed candle revised')
-                closed=previous+[x for t,x in sorted(incoming.items()) if t>last]
+                ordered_new=[x for x in ordered if int(x[0])>last]
             else:
-                closed=[x for _,x in sorted(incoming.items())]
-            if any(int(b[0])-int(a[0]) != r.interval_ms for a,b in zip(closed,closed[1:])):
-                raise ValueError('history continuity lost')
-            if len(closed)>self.MAX_HISTORY_ROWS:
-                raise ValueError('strategy history capacity exceeded; reconciliation required')
-            self.history_cache[stream]=closed
-            if len(closed)<self.minimum[(r.instrument,r.strategy,r.interval_ms)]:continue
-            s = signals(closed,r.strategy,**r.parameters)[-1]
+                ordered_new=ordered
+            for x in ordered_new:
+                state.push(x)
+            self.states[stream]=state
+            self.history_cache[stream]=ordered
+            if state.count<self.minimum[stream]:continue
+            s=state.last
             end = s.ts+r.interval_ms
             if not end <= q.timestamp or now-end >= r.interval_ms: continue
-            if any(int(b[0])-int(a[0]) != r.interval_ms for a,b in zip(closed,closed[1:])): continue
             key = (r.instrument,r.strategy,r.interval_ms,s.ts)
             if s.target and s.stop_distance is None: continue
             candidates.setdefault(r.instrument,[]).append((r,s,q,key))
