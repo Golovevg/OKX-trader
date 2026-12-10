@@ -30,3 +30,13 @@ class RouterTests(unittest.TestCase):
         with patch('strategy_router.signals',return_value=[Signal(0,1,5)]):
             s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
         self.assertIn('donchian',self.calls[0].id)
+
+    def test_spread_allowance_in_risk_request(self):
+        for side in (-1,1):
+            with self.subTest(side=side):
+                self.calls.clear()
+                s=Scanner(self.rt,[Rule('BTC','momentum',1000)])
+                with patch('strategy_router.signals',return_value=[Signal(0,side,5)]):
+                    s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+                self.assertEqual(len(self.calls),1)
+                self.assertEqual(self.calls[0].slippage,D(1)/D(99))
