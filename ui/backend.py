@@ -10,7 +10,7 @@ from experiments import Experiment, save_experiment, experiments
 from portfolios import Portfolio, save_portfolio, portfolios
 from terminal import snapshot
 from monitor import monitor
-from research_jobs import enqueue, jobs
+from research_jobs import enqueue, jobs, cancel, retry, events
 
 ROOT = Path(__file__).resolve().parent
 app = FastAPI(title="OKX-trader UI", docs_url=None, redoc_url=None, openapi_url=None)
@@ -29,7 +29,7 @@ def status():
         "data": {"state": "unknown"},
         "trading_enabled": False,
         "mode": "research",
-        "version": os.getenv("OKX_UI_VERSION", "0.1.8"),
+        "version": os.getenv("OKX_UI_VERSION", "0.1.9"),
     }
 
 @app.get("/api/strategies")
@@ -84,6 +84,20 @@ def run_experiment(experiment_id:str):
         return enqueue(experiment_id)
     except (ValueError, KeyError, TypeError, ArithmeticError, OSError) as exc:
         raise HTTPException(status_code=422,detail=str(exc) if isinstance(exc,ValueError) else "Invalid scenario inputs") from exc
+
+@app.post("/api/jobs/{ident}/cancel")
+def cancel_job(ident:str):
+    try:return cancel(ident)
+    except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+
+@app.post("/api/jobs/{ident}/retry",status_code=202)
+def retry_job(ident:str):
+    try:return retry(ident)
+    except (ValueError,OSError) as exc:raise HTTPException(409,"Cannot retry job") from exc
+
+@app.get("/api/jobs/{ident}/events")
+def job_events(ident:str):
+    return events(ident)
 
 DIST = ROOT / "dist"
 if DIST.is_dir():

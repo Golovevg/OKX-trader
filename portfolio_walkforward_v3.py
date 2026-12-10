@@ -32,7 +32,7 @@ class History:
     rows: list
     carry: list
 
-def run(histories, candidates, *, train, test, warmup, holdout_start, min_trades=3, limits=Limits(), initial=D('100'), min_sharpe=1.0):
+def run(histories, candidates, *, train, test, warmup, holdout_start, min_trades=3, limits=Limits(), initial=D('100'), min_sharpe=1.0, progress=None):
     if not histories or not candidates or min(train,test)<2 or warmup<0 or min_trades<1:
         raise ValueError('invalid research settings')
     step=BARS['5m']; grid=None; usable={}
@@ -52,18 +52,25 @@ def run(histories, candidates, *, train, test, warmup, holdout_start, min_trades
             series[name]=Series(s.spec,s.rows[offset:],{k:v[offset:] for k,v in s.signals.items()},s.carry[offset:])
         return simulate_portfolio(series,'5m',initial=capital,limits=limits,prior_peak=peak)
     folds=[]; capital=dec(initial); peak=capital; dd=D(0); halted=False; curve=[]
-    for a in range(warmup+train,len(grid)-test+1,test):
+    windows=range(warmup+train,len(grid)-test+1,test)
+    total=len(windows)*(len(candidates)+1);done=0
+    for a in windows:
         scores=[]
         for i,c in enumerate(candidates):
+            if progress:progress(done,total,'training')
             r=evaluate(c,a-train,a); pf=r['profit_factor']
             sharpe=daily_sharpe(r['equity'],initial)
             eligible=(min_sharpe is None or (sharpe is not None and sharpe>=min_sharpe)) and not r['halted'] and r['max_dd']<=limits.drawdown and r['return_pct']>0 and len(r['trades'])>=min_trades and (pf is None or pf>=D('1.5'))
             scores.append(dict(sharpe=sharpe,index=i,eligible=eligible,return_pct=r['return_pct'],max_dd=r['max_dd'],profit_factor=pf,trade_count=len(r['trades'])))
+            done+=1
+        if progress:progress(done,total,'validation')
         best=max((s for s in scores if s['eligible']),key=lambda s:(s['return_pct'],-s['max_dd'],-s['index']),default=None)
         result=evaluate(candidates[best['index']],a,a+test,capital,peak) if best and not halted else None
         if result is not None:
             capital=result['final']; peak=result['peak']; dd=max(dd,result['max_dd']); halted=result['halted']; curve.extend(result['equity'])
         else:
             curve.extend((t,capital) for t in grid[a:a+test])
+        done+=1
         folds.append(dict(train_start=grid[a-train],test_start=grid[a],test_end_exclusive=grid[a+test-1]+step,scores=scores,selected=best['index'] if result is not None else None,out_of_sample=result))
+    if progress:progress(total,total,'saving')
     return dict(mode='compounded_portfolio_folds',final=capital,peak=peak,max_dd=dd,halted=halted,equity=curve,sharpe=daily_sharpe(curve,initial),conditional_costs=True,holdout_start=holdout_start,initial=initial,folds=folds)

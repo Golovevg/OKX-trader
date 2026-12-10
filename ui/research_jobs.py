@@ -5,6 +5,7 @@ import os
 import sqlite3
 import time
 import uuid
+import shutil
 from contextlib import closing
 from pathlib import Path
 from decimal import Decimal
@@ -15,7 +16,12 @@ from parameter_grid import expand
 def db():
     c=experiment_db()
     c.execute("CREATE TABLE IF NOT EXISTS research_jobs (id TEXT PRIMARY KEY, experiment_id TEXT NOT NULL, status TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, message TEXT, summary TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS job_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, ts REAL NOT NULL, status TEXT NOT NULL, detail TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS job_progress (job_id TEXT PRIMARY KEY, done INTEGER NOT NULL, total INTEGER NOT NULL, stage TEXT NOT NULL)")
     return c
+
+def event(c, ident, status, detail=None):
+    c.execute("INSERT INTO job_events(job_id,ts,status,detail) VALUES (?,?,?,?)",(ident,time.time(),status,detail))
 
 def inputs():
     return Path(os.getenv("OKX_RESEARCH_INPUTS","/research-inputs")).resolve()
@@ -87,10 +93,10 @@ def enqueue(experiment_id):
         row=c.execute("SELECT payload FROM experiments WHERE id=?",(experiment_id,)).fetchone()
         if row is None: raise ValueError("Experiment not found")
         plan=json.loads(row[0])
-        manifests=[manifest_for({**plan,"risks_pct":[risk]}) for risk in plan["risks_pct"]]
+        manifests=[manifest_for({**plan,"assets":[asset],"markets":[market],"risks_pct":[risk]}) for asset in plan["assets"] for market in plan["markets"] for risk in plan["risks_pct"]]
         # Freeze the configuration at submission; input bytes are hashed by research_cli.
         c.execute("BEGIN IMMEDIATE")
-        if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running')").fetchone()[0]+len(manifests)>32:
+        if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running','cancelling')").fetchone()[0]+len(manifests)>140:
             raise ValueError("Queue capacity reached")
         queued=[]
         for manifest in manifests:
@@ -100,26 +106,87 @@ def enqueue(experiment_id):
             (dest/"manifest.json").write_text(json.dumps(manifest,sort_keys=True,allow_nan=False))
             now=time.time()
             c.execute("INSERT INTO research_jobs VALUES (?,?,?,?,?,?,?)",(ident,experiment_id,"queued",now,now,None,None))
+            event(c,ident,"queued")
             queued.append(ident)
         return {"id":queued[0],"job_ids":queued,"status":"queued","experiment_id":experiment_id}
 
 def jobs():
     with closing(db()) as c:
-        rows=c.execute("SELECT id,experiment_id,status,created,updated,message,summary FROM research_jobs ORDER BY created DESC LIMIT 100").fetchall()
-    return [dict(id=r[0],experiment_id=r[1],status=r[2],created=r[3],updated=r[4],message=r[5],summary=json.loads(r[6]) if r[6] else None) for r in rows]
+        rows=c.execute("SELECT id,experiment_id,status,created,updated,message,summary FROM research_jobs ORDER BY created DESC LIMIT 500").fetchall()
+        progress={r[0]:dict(done=r[1],total=r[2],stage=r[3]) for r in c.execute("SELECT job_id,done,total,stage FROM job_progress")}
+    out=[]
+    for r in rows:
+        try:
+            m=json.loads((job_dir()/r[0]/"manifest.json").read_text())
+            instruments=list(m["instruments"]); risk=str(Decimal(m["limits"]["risk"])*100)
+        except (OSError,ValueError,KeyError,ArithmeticError):
+            instruments=[];risk=None
+        out.append(dict(id=r[0],experiment_id=r[1],status=r[2],created=r[3],updated=r[4],message=r[5],summary=json.loads(r[6]) if r[6] else None,progress=progress.get(r[0]),instruments=instruments,risk_pct=risk))
+    return out
 
 def claim():
     with closing(db()) as c,c:
         c.execute("BEGIN IMMEDIATE")
-        if c.execute("SELECT 1 FROM research_jobs WHERE status='running'").fetchone(): return None
+        if c.execute("SELECT 1 FROM research_jobs WHERE status IN ('running','cancelling')").fetchone(): return None
         row=c.execute("SELECT id FROM research_jobs WHERE status='queued' ORDER BY created,id LIMIT 1").fetchone()
         if row:
             c.execute("UPDATE research_jobs SET status='running',updated=? WHERE id=?",(time.time(),row[0]))
+            event(c,row[0],"running")
             return row[0]
 
 def finish(ident,status,message=None,summary=None):
     with closing(db()) as c,c:
-        c.execute("UPDATE research_jobs SET status=?,updated=?,message=?,summary=? WHERE id=? AND status='running'",(status,time.time(),message,json.dumps(summary,allow_nan=False) if summary is not None else None,ident))
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT status FROM research_jobs WHERE id=?",(ident,)).fetchone()
+        if row is None or row[0] not in ("running","cancelling"):return
+        if row[0]=="cancelling":status,message,summary="cancelled","Cancelled by operator",None
+        c.execute("UPDATE research_jobs SET status=?,updated=?,message=?,summary=? WHERE id=?",(status,time.time(),message,json.dumps(summary,allow_nan=False) if summary is not None else None,ident))
+        event(c,ident,status,message)
+
+class Cancelled(Exception):pass
+
+def checkpoint(ident,done,total,stage):
+    with closing(db()) as c,c:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT status FROM research_jobs WHERE id=?",(ident,)).fetchone()
+        if row is None or row[0]!="running":raise Cancelled()
+        c.execute("INSERT OR REPLACE INTO job_progress VALUES (?,?,?,?)",(ident,done,total,stage))
+        c.execute("UPDATE research_jobs SET updated=? WHERE id=?",(time.time(),ident))
+
+def cancel(ident):
+    with closing(db()) as c,c:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT status FROM research_jobs WHERE id=?",(ident,)).fetchone()
+        if row is None or row[0] not in ("queued","running"):raise ValueError("Job cannot be cancelled")
+        status="cancelled" if row[0]=="queued" else "cancelling"
+        c.execute("UPDATE research_jobs SET status=?,updated=? WHERE id=?",(status,time.time(),ident))
+        event(c,ident,status)
+        return {"id":ident,"status":status}
+
+def retry(ident):
+    with closing(db()) as c,c:
+        c.execute("BEGIN IMMEDIATE")
+        row=c.execute("SELECT experiment_id,status FROM research_jobs WHERE id=?",(ident,)).fetchone()
+        if row is None or row[1] not in ("failed","interrupted","cancelled"):raise ValueError("Job cannot be retried")
+        if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running','cancelling')").fetchone()[0]>=140:raise ValueError("Queue capacity reached")
+        new=uuid.uuid4().hex;dest=job_dir()/new;dest.mkdir(parents=True,exist_ok=False)
+        shutil.copyfile(job_dir()/ident/"manifest.json",dest/"manifest.json")
+        now=time.time()
+        c.execute("INSERT INTO research_jobs VALUES (?,?,?,?,?,?,?)",(new,row[0],"queued",now,now,None,None))
+        event(c,new,"queued","Retry of "+ident)
+        return {"id":new,"status":"queued"}
+
+def events(ident):
+    with closing(db()) as c:
+        return [dict(ts=r[0],status=r[1],detail=r[2]) for r in c.execute("SELECT ts,status,detail FROM job_events WHERE job_id=? ORDER BY seq",(ident,))]
+
+def recover():
+    with closing(db()) as c,c:
+        c.execute("BEGIN IMMEDIATE")
+        for ident,status in c.execute("SELECT id,status FROM research_jobs WHERE status IN ('running','cancelling')").fetchall():
+            state="cancelled" if status=="cancelling" else "interrupted"
+            c.execute("UPDATE research_jobs SET status=?,updated=?,message='Worker restarted' WHERE id=?",(state,time.time(),ident))
+            event(c,ident,state,"Worker restarted")
 
 def run_one():
     ident=claim()
@@ -127,7 +194,8 @@ def run_one():
     try:
         from research_cli import research
         dest=job_dir()/ident
-        payload=research(dest/"manifest.json",dest/"result.json")
+        checkpoint(ident,0,0,"loading")
+        payload=research(dest/"manifest.json",dest/"result.json",progress=lambda done,total,stage:checkpoint(ident,done,total,stage))
         r=payload["result"]
         curve=r["equity"]
         stride=max(1,(len(curve)+499)//500)
@@ -138,6 +206,8 @@ def run_one():
                  "candidate_count":len(payload["manifest"]["candidates"]),"folds":len(r["folds"]),"selected_folds":sum(f["selected"] is not None for f in r["folds"]),
                  "equity":[[t,str(v)] for t,v in sampled],"warnings":payload["warnings"]}
         finish(ident,"completed",summary=summary)
+    except Cancelled:
+        finish(ident,"cancelled","Cancelled by operator")
     except Exception as exc:
         # No raw paths, credentials, or tracebacks in the HTTP response.
         finish(ident,"failed",type(exc).__name__+": input or computation rejected; inspect worker log")
@@ -150,8 +220,7 @@ def worker():
     root=job_dir();root.mkdir(parents=True,exist_ok=True)
     with (root/".worker.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        with closing(db()) as c,c:
-            c.execute("UPDATE research_jobs SET status='interrupted',updated=?,message='Worker restarted' WHERE status='running'",(time.time(),))
+        recover()
         while True:
             if not run_one():time.sleep(2)
 

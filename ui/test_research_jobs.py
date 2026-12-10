@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from experiments import Experiment,save_experiment
-from research_jobs import enqueue,jobs,claim,finish,manifest_for
+from research_jobs import enqueue,jobs,claim,finish,manifest_for,cancel,retry,recover,checkpoint,Cancelled,events
 
 class ResearchJobsTests(unittest.TestCase):
     def setUp(self):
@@ -49,3 +49,40 @@ class ResearchJobsTests(unittest.TestCase):
         self.assertEqual(len(j["job_ids"]),5)
         risks={json.loads((self.root/"results"/i/"manifest.json").read_text())["limits"]["risk"] for i in j["job_ids"]}
         self.assertEqual({float(v) for v in risks},{.0025,.005,.01,.015,.02})
+
+    def test_scale_all(self):
+        self.prepare()
+        from copy import deepcopy
+        assets=["BTC","ETH","SOL","BNB","XRP","DOT","LINK"]
+        for a in assets:
+            for market in ("SWAP","SPOT"):
+                e=deepcopy(self.config["instruments"]["BTC-USDT"])
+                if market=="SWAP":
+                    e["spec"]["market"]="swap"
+                    e.update(funding="candles.csv",calendar="candles.csv")
+                self.config["instruments"][a+"-USDT"+("-SWAP" if market=="SWAP" else "")]=e
+        (self.root/"scenario.json").write_text(json.dumps(self.config))
+        p=save_experiment(Experiment(name="all",strategy="all",assets=assets,markets=["SWAP","SPOT"],timeframes=["5m","15m","1H","4H","1Dutc"]))
+        j=enqueue(p["id"])
+        self.assertEqual(len(j["job_ids"]),70)
+        self.assertEqual(len({x["instruments"][0] for x in jobs()}),14)
+    def test_cancel_retry(self):
+        self.prepare()
+        ident=enqueue(self.plan["id"])["id"]
+        self.assertEqual(cancel(ident)["status"],"cancelled")
+        new=retry(ident)["id"]
+        self.assertNotEqual(new,ident)
+        self.assertEqual(claim(),new)
+        checkpoint(new,1,3,"training")
+        self.assertEqual(cancel(new)["status"],"cancelling")
+        with self.assertRaises(Cancelled):checkpoint(new,2,3,"training")
+        finish(new,"cancelled")
+        self.assertEqual(events(new)[-1]["status"],"cancelled")
+    def test_recover(self):
+        self.prepare()
+        ident=enqueue(self.plan["id"])["id"]
+        self.assertEqual(claim(),ident)
+        recover()
+        self.assertEqual(jobs()[0]["status"],"interrupted")
+        self.assertIsNone(claim())
+        self.assertEqual(retry(ident)["status"],"queued")

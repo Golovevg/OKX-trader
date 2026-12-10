@@ -29,7 +29,7 @@ def encode(x):
     raise TypeError(type(x).__name__)
 
 
-def research(manifest, output):
+def research(manifest, output, progress=None):
     manifest=Path(manifest).resolve(); output=Path(output).resolve()
     m=load_json(manifest); root=manifest.parent; hashes={str(manifest):digest(manifest)}
     if m['mode']!='scenario':
@@ -79,7 +79,7 @@ def research(manifest, output):
             candidates.append(rule)
         else:candidates.append(c)
     settings=m['settings']; limits=Limits(**{k:int(v) if k=='max_age_ms' else D(str(v)) for k,v in m.get('limits',{}).items()})
-    result=run(histories,candidates,train=settings['train'],test=settings['test'],warmup=settings['warmup'],holdout_start=holdout,min_trades=settings.get('min_trades',3),initial=D(str(settings.get('initial','100'))),limits=limits,min_sharpe=1.0)
+    result=run(histories,candidates,train=settings['train'],test=settings['test'],warmup=settings['warmup'],holdout_start=holdout,min_trades=settings.get('min_trades',3),initial=D(str(settings.get('initial','100'))),limits=limits,min_sharpe=1.0,progress=progress)
     code={p.name:digest(p) for p in sorted(Path(__file__).parent.glob('*.py')) if not p.name.startswith('test_')}
     if output in map(Path,hashes): raise ValueError('output would overwrite input')
     payload={'mode':'scenario_only','warnings':['Historical contract specifications unverified','Funding uses candle open instead of mark price','Calendar provenance supplied by operator, not independently verified','No liquidation model; margin borrow is scenario input'], 'inputs_sha256':hashes,'code_sha256':code,'manifest':m,'result':result}
