@@ -68,3 +68,17 @@ class ConsoleTests(unittest.TestCase):
   self.assertTrue(call('emergency')['halted'])
   self.assertRaises(HTTPError,call,'start')
   self.assertFalse(call('status')['live_trading'])
+
+ def test_apply_supported_draft(self):
+  draft=dict(mode='paper',revision=1,capital='100',reserve_pct='0',risk_pct='.25',drawdown_pct='10',markets={k:dict(enabled=k=='SWAP',weight_pct='100' if k=='SWAP' else '0',leverage='2' if k=='SWAP' else None) for k in ('SWAP','SPOT','MARGIN','FUTURES')})
+  self.assertEqual(self.r.apply_draft(draft)['applied_revision'],1)
+  from decimal import Decimal as D
+  self.assertEqual(self.r.runtime.risk.limits.risk,D('.0025'))
+  self.assertEqual(self.r.runtime.risk.limits.drawdown,D('.1'))
+  self.assertTrue(all(x.leverage==D(2) for x in self.r.cycle.specs.values()))
+  self.assertTrue(self.r.gate.paused)
+  self.assertRaises(ValueError,self.r.apply_draft,draft)
+  self.assertRaises(ValueError,self.r.apply_draft,{**draft,'revision':2,'mode':'live'})
+  self.assertRaises(ValueError,self.r.apply_draft,{**draft,'revision':2,'capital':'101'})
+  self.r.action('start')
+  self.assertRaises(ValueError,self.r.apply_draft,{**draft,'revision':2})
