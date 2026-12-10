@@ -36,10 +36,31 @@ class BacktestTests(unittest.TestCase):
    s=[Signal(int(x[0]),1,10) for x in r]
    result=simulate(r,s,'5m',Config(market,0,0),[0]*len(r))
    self.assertAlmostEqual(result['trades'][0]['quantity'],.01)
-   self.assertFalse(result['exit_liquidity_modeled'])
+   self.assertTrue(result['exit_liquidity_modeled'])
  def test_zero_prior_volume_blocks_entry(self):
   r=rows([100,100]);r[0][6]='0'
   s=[Signal(int(x[0]),1,10) for x in r]
   result=simulate(r,s,'5m',Config('swap',0,0),[0]*len(r))
   self.assertEqual(result['trades'],[])
+ def test_partial_exit_and_unresolved_exposure(self):
+  r=rows([100,100,105,106]);r[0][6]='1';r[1][6]='0.02';r[2][6]='0'
+  sig=[Signal(int(x[0]),side,10 if side else None) for x,side in zip(r,[1,0,0,0])]
+  result=simulate(r,sig,'5m',Config('swap',0,0),[0]*len(r))
+  self.assertAlmostEqual(result['trades'][0]['quantity'],.02)
+  self.assertAlmostEqual(result['open_quantity'],.03)
+  self.assertTrue(result['unclosed_position'])
+  self.assertAlmostEqual(result['final'],100+.02*5+.03*6)
+ def test_entry_exit_share_one_budget(self):
+  r=rows([100,100]);r[0][6]='0.02'
+  sig=[Signal(int(x[0]),1,10) for x in r]
+  result=simulate(r,sig,'5m',Config('swap',0,0),[0]*len(r))
+  self.assertEqual(result['trades'],[])
+  self.assertAlmostEqual(result['open_quantity'],.02)
+ def test_volume_participation(self):
+  r=rows([100,100]);r[0][6]='0.1'
+  sig=[Signal(int(x[0]),1,10) for x in r]
+  result=simulate(r,sig,'5m',Config('swap',0,0,volume_participation=.1),[0]*len(r))
+  self.assertAlmostEqual(result['open_quantity'],.01)
+  with self.assertRaises(ValueError):
+   simulate(r,sig,'5m',Config('swap',0,0,volume_participation=1.1),[0]*len(r))
 if __name__=='__main__': unittest.main()
