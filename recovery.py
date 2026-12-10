@@ -36,6 +36,7 @@ def decode(raw):
         if o.status=='filled' and o.filled!=o.quantity or o.status=='open' and o.filled!=0 or o.status=='partial' and not 0<o.filled<o.quantity:
             raise ValueError('invalid status')
         sim.orders[o.id]=o
+        if o.status not in ('open','partial'): sim.active.discard(o.id)
     sim.last=s['last']
     if any(not isinstance(k,str) or type(v) is not int or v<0 for k,v in sim.last.items()):
         raise ValueError('invalid timestamps')
