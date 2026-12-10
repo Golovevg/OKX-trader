@@ -22,3 +22,16 @@ class MultiTests(unittest.TestCase):
         self.enter(); self.r.persist(); self.p.write_bytes(b'broken'); r=MultiRuntime(self.p,self.store,D(10000)); self.assertTrue(r.sim.halted); self.assertEqual(r.ledger.positions,self.r.ledger.positions)
     def test_limit(self):
         self.r.max_positions=1; self.assertTrue(self.r.submit(self.req('BTC'),D(120),0).accepted); self.assertFalse(self.r.submit(self.req('ETH'),D(120),0).accepted)
+
+    def test_marked_position_risk_blocks_new_entry(self):
+        self.assertTrue(self.r.submit(self.req('BTC'),D(150),0).accepted)
+        self.r.tick('BTC',1,D(99),D(100),D(100))
+        self.r.tick('BTC',2,D(119),D(120),D(100))
+        self.assertEqual(self.r.submit(self.req('ETH'),D(120),2).reason,'insufficient_budget')
+    def test_stale_open_position_blocks_new_entry(self):
+        from dataclasses import replace
+        self.assertTrue(self.r.submit(self.req('BTC'),D(150),0).accepted)
+        self.r.tick('BTC',1,D(99),D(100),D(100))
+        req=replace(self.req('ETH'),quote_ms=15002)
+        self.assertEqual(self.r.submit(req,D(120),15002).reason,'unreconciled_or_stale_exposure')
+        self.assertTrue(self.r.risk.halted)
