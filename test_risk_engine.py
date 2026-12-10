@@ -34,3 +34,14 @@ class RiskTests(unittest.TestCase):
   self.reserve(); self.assertEqual(self.reserve(replace(self.s,exposures=(self.e.pending['a'],)),replace(self.r,id='b')).reason,'reservation_reconciliation_required')
  def test_no_add(self):
   self.reserve(); self.assertEqual(self.reserve(r=replace(self.r,id='b')).reason,'instrument_already_exposed')
+
+ def test_safety_flags_require_real_booleans(self):
+  for field in ('connected','reconciled','stops_confirmed'):
+   for value in ('false',1,'true'):
+    self.assertEqual(self.reserve(replace(self.s,**{field:value})).reason,'unsafe_state')
+  self.assertFalse(self.e.pending)
+ def test_timestamps_and_side_require_integers(self):
+  self.assertEqual(self.reserve(replace(self.s,timestamp_ms=1000.0)).reason,'stale')
+  self.assertEqual(self.reserve(r=replace(self.r,quote_ms='1000')).reason,'stale')
+  self.assertEqual(self.reserve(r=replace(self.r,side=True)).reason,'invalid_order')
+  with self.assertRaises(ValueError): RiskEngine(replace(Limits(),max_age_ms=True))
