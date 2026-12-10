@@ -1,38 +1,45 @@
-import {useEffect,useState} from "react";
+import {useEffect,useState,useRef} from "react";
 type Snapshot={state:string;timestamp:number|null;age_seconds:number|null;account:Record<string,string>|null;positions:{instrument:string;quantity:string}[]|null;audit:{order_id:string;reason:string}[]|null;fills:{order_id:string;instrument:string;side:number;quantity:string;price:string;fee:string;timestamp_ms:number}[]|null;equity_history:{timestamp:number;equity:string;peak:string}[]|null;halted:boolean|null;paused?:boolean|null;error_present:boolean|null;checkpoint_state:string};
 const labels:Record<string,string>={equity:"Капитал",free_margin:"Свободная маржа",used_margin:"Занятая маржа",realized:"Реализованный PnL",unrealized:"Нереализованный PnL",fees:"Комиссии",cash_adjustments:"Корректировки",capital:"Начальный капитал",margin:"Маржа"};
 export function TradingTerminal(){
  const [s,setS]=useState<Snapshot|null>(null);
  const [failed,setFailed]=useState(false);
- const [control,setControl]=useState<{paused:boolean;halted:boolean}|null>(null);
+ const [mode,setMode]=useState<'paper'|'demo'|'live'>('paper');
+ const [control,setControl]=useState<{paused:boolean|null;halted:boolean|null;available:boolean}|null>(null);
+ const generation=useRef(0);
  const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState('');
  async function command(action:string){
   if(!window.confirm('Paper: '+action+'? Реальные сделки не выполняются.'))return;
-  setBusy(true);setControl(null);
-  try{const r=await fetch('/api/paper/control/'+action,{method:'POST',headers:{'X-Paper-Control':'1'},signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();setControl(await r.json());setMessage('Команда подтверждена движком');}catch{setMessage('Результат не подтверждён. Проверьте состояние перед повтором.');}finally{setBusy(false);}
+  if(mode!=='paper')return;
+  generation.current++;setBusy(true);setControl(null);
+  try{const r=await fetch('/api/engine/'+mode+'/control/'+action,{method:'POST',headers:{'X-Paper-Control':'1'},signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();setControl({...await r.json(),available:true});setMessage('Команда подтверждена движком');}catch{setMessage('Результат не подтверждён. Проверьте состояние перед повтором.');}finally{setBusy(false);}
  }
  useEffect(()=>{
   let stopped=false;let timer:ReturnType<typeof setTimeout>;let c:AbortController;
   async function poll(){
+   const epoch=generation.current;
    c=new AbortController();const timeout=setTimeout(()=>c.abort(),5000);
-   try{const r=await fetch("/api/terminal",{signal:c.signal,cache:"no-store"});if(!r.ok)throw Error("api");const v:Snapshot=await r.json();if(!stopped){setS(v);setFailed(false);}
-   try{const r=await fetch('/api/paper/control',{cache:'no-store',signal:c.signal});if(!stopped)setControl(r.ok?await r.json():null);}catch{if(!stopped)setControl(null);}}
+   try{if(mode==='paper'){const r=await fetch("/api/terminal",{signal:c.signal,cache:"no-store"});if(!r.ok)throw Error("api");const v:Snapshot=await r.json();if(!stopped){setS(v);setFailed(false);}}
+   else if(!stopped){setS(null);setFailed(false);}
+   try{const r=await fetch('/api/engine/'+mode+'/control',{cache:'no-store',signal:c.signal});const value=r.ok?await r.json():null;if(!stopped&&epoch===generation.current)setControl(value);}catch{if(!stopped&&epoch===generation.current)setControl(null);}}
    catch{if(!stopped){setS(null);setFailed(true);setControl(null);}}
    finally{clearTimeout(timeout);if(!stopped)timer=setTimeout(poll,10000);}
   }
   void poll();return()=>{stopped=true;clearTimeout(timer);c?.abort();};
- },[]);
+ },[mode]);
  const state=s?.state??"unknown";
  const history=s?.equity_history??[];
  const values=history.map(x=>Number(x.equity));
  const lo=Math.min(...values),hi=Math.max(...values);
  const chart=values.length>1&&values.every(Number.isFinite);
  return <section className="panel terminal">
-  <h2>Paper · Симуляция</h2>
-  <p>{control?'Связь с управляющим API подтверждена':'Управляющий API недоступен'}</p>
-  <p>{control?`Пауза: ${control.paused?'да':'нет'} · Остановка: ${control.halted?'да':'нет'}`:''}</p>
-  <button disabled={busy||!control||control.halted||!control.paused} onClick={()=>void command('start')}>Разрешить входы Paper</button> <button disabled={busy||!control} onClick={()=>void command('pause')}>Пауза Paper</button> <button disabled={busy||!control} onClick={()=>void command('emergency')}>Аварийная остановка Paper</button>
+  <h2>Торговый контур</h2>
+  <label>Режим<select value={mode} disabled={busy} onChange={e=>{generation.current++;setControl(null);setS(null);setMessage('');setMode(e.target.value as typeof mode);}}><option value="paper">Paper</option><option value="demo">Demo</option><option value="live">Live</option></select></label>
+  {mode!=='paper'&&<p role="status">Адаптер исполнения не подключён. Команды заблокированы; данные Paper не отображаются.</p>}
+  <p>{control?.available?'Связь с управляющим API подтверждена':'Управляющий API недоступен'}</p>
+  <p>{control?.available?`Пауза: ${control.paused?'да':'нет'} · Остановка: ${control.halted?'да':'нет'}`:''}</p>
+  <button disabled={busy||mode!=='paper'||!control?.available||control.halted||!control.paused} onClick={()=>void command('start')}>Разрешить входы</button> <button disabled={busy||mode!=='paper'||!control?.available} onClick={()=>void command('pause')}>Пауза</button> <button disabled={busy||mode!=='paper'||!control?.available} onClick={()=>void command('emergency')}>Аварийная остановка</button>
   <p role="status">{message}</p>
   <p role="status">{failed?"API недоступен":({fresh:"Свежий отчёт (не подтверждает работу процесса)",stale:"Устаревший отчёт",invalid:"Некорректный отчёт",unknown:"Нет подтверждённых данных"} as Record<string,string>)[state]??"Неизвестно"}</p>
   <p>Последний отчёт: {s?.timestamp?new Date(s.timestamp).toLocaleString("ru-RU"):"—"} · {s?.age_seconds==null?"—":Math.round(s.age_seconds)+" с назад"}</p>
