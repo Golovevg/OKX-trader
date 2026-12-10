@@ -32,9 +32,15 @@ def snapshot(directory=None, now_ms=None):
     result={"mode":"offline_paper","state":"unknown","timestamp":None,"age_seconds":None,
             "account":None,"positions":None,"audit":None,"fills":None,"equity_history":None,
             "halted":None,"paused":None,"error_present":None,"order_commands":False,
-            "checkpoint_state":"unknown"}
+            "checkpoint_state":"unknown","snapshot_consistency":"unverified"}
     try:
         r=read_json(root/"report.json")
+        coherent=False
+        if "snapshot_version" in r or "snapshot_sha256" in r:
+            digest=r["snapshot_sha256"]
+            raw=json.dumps({k:v for k,v in r.items() if k!="snapshot_sha256"},sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+            if type(r["snapshot_version"]) is not int or r["snapshot_version"]!=1 or hashlib.sha256(raw).hexdigest()!=digest: raise ValueError("invalid observation checksum")
+            coherent=True
         t=r["timestamp"]
         if r["mode"]!="offline_paper" or type(t) is not int or t<0 or t>now_ms:
             raise ValueError("invalid report identity or timestamp")
@@ -44,10 +50,17 @@ def snapshot(directory=None, now_ms=None):
         if type(r["halted"]) is not bool: raise ValueError("invalid halted")
         paused=r.get("paused")
         if paused is not None and type(paused) is not bool: raise ValueError("invalid paused")
+        fills=None
+        if coherent:
+            fills=[]
+            for f in r["fills"]:
+                if type(f["timestamp_ms"]) is not int or not 0<=f["timestamp_ms"]<=t or type(f["side"]) is not int or f["side"] not in (-1,1): raise ValueError("invalid fill")
+                fills.append({"order_id":str(f["order_id"]),"instrument":str(f["instrument"]),"side":f["side"],"quantity":number(f["quantity"]),"price":number(f["price"]),"fee":number(f["fee"]),"timestamp_ms":f["timestamp_ms"]})
+            number(r["peak"])
         age=(now_ms-t)/1000
         result.update(state="fresh" if age<=120 else "stale",timestamp=t,age_seconds=age,
                       account=account,positions=positions,audit=audit,halted=r["halted"],paused=paused,
-                      error_present=r["error"] is not None)
+                      error_present=r["error"] is not None,fills=fills,snapshot_consistency="verified" if coherent else "legacy_unverified")
     except FileNotFoundError: pass
     except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError,IndexError):
         result["state"]="invalid"
@@ -62,12 +75,14 @@ def snapshot(directory=None, now_ms=None):
                           "side":o["side"],"quantity":number(f["quantity"]),
                           "price":number(f["price"]),"fee":number(f["fee"]),
                           "timestamp_ms":f["timestamp_ms"]})
-        result.update(fills=fills,checkpoint_state="checksum_ok")
+        result.update(checkpoint_state="checksum_ok")
+        # Never combine a current report with independently changing fills.
+        if result["state"]=="unknown": result["fills"]=fills
     except FileNotFoundError: pass
     except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError,IndexError):
         result["checkpoint_state"]="invalid"
     try:
         h=read_json(root/"equity_history.json")
-        result["equity_history"]=[{"timestamp":t,"equity":number(e),"peak":number(p)} for t,e,p in h[-500:]]
+        result["equity_history"]=[{"timestamp":t,"equity":number(e),"peak":number(p)} for t,e,p in h if type(t) is int and t<=now_ms and (result["timestamp"] is None or t<=result["timestamp"])][-500:]
     except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError,IndexError): pass
     return result
