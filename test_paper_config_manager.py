@@ -30,3 +30,13 @@ class ConfigManagerTests(unittest.TestCase):
  def test_legacy_config_cannot_clear_emergency_halt(self):
   self.c.action('emergency')
   with self.assertRaises(ValueError): self.m.apply(self.cfg)
+
+ def test_legacy_apply_during_poll_preserves_cycle(self):
+  old=self.c.cycle
+  self.cfg['max_positions']=4
+  with old.poll_lock:
+   with self.assertRaisesRegex(ValueError,'market polling'):
+    self.m.apply(self.cfg)
+  self.assertIs(self.c.cycle,old)
+  self.assertFalse(self.c.settings_path.exists())
+  self.assertEqual(self.c.runtime.max_positions,10)
