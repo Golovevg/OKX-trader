@@ -20,6 +20,8 @@ class ConfigManager:
             with tempfile.TemporaryDirectory() as t:
                 p=Path(t)/'config'; p.write_bytes(canonical(verified)); cfg,capital,limits,specs,rules=load(p)
             cycle=PaperCycle(r,rules,specs,c.cycle.report,get=c.cycle.get,clock=c.cycle.clock)
+            cycle.lock=c.lock
+            c.cycle.generation+=1
             cycle.scanner.seen=set(c.cycle.scanner.seen); cycle.scanner.audit=list(c.cycle.scanner.audit)
             previous=c.config
             key=hashlib.sha256(canonical(previous)).hexdigest()
