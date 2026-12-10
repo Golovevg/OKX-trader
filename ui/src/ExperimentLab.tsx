@@ -30,9 +30,10 @@ export function ExperimentLab(){
  const variants=a.length*markets.length*risk.length*(strategy==="combination"?1:tf.length*(strategy==="all"?4:1));
  useEffect(()=>{
    const c=new AbortController();
-   Promise.all(["/api/combinations","/api/experiments"].map(async url=>{
+   const get=async <T,>(url:string):Promise<T>=>{
      const x=await fetch(url,{signal:c.signal,cache:"no-store"});if(!x.ok)throw Error("api");return x.json();
-   })).then(([cs,ps]:[Combo[],Plan[]])=>{setCombos(cs);setPlans(ps);setCombo(cs[0]?.id??"");setReady(true);})
+   };
+   Promise.all([get<Combo[]>("/api/combinations"),get<Plan[]>("/api/experiments")]).then(([cs,ps]:[Combo[],Plan[]])=>{setCombos(cs);setPlans(ps);setCombo(cs[0]?.id??"");setReady(true);})
      .catch(()=>{if(!c.signal.aborted)setMessage("Не удалось загрузить реестр.");});
    return ()=>c.abort();
  },[]);

@@ -17,9 +17,10 @@ export function PortfolioLab(){
  const total=rows.reduce((s,r)=>s+(method==="equal"?1:r.weight),0);
  useEffect(()=>{
   const c=new AbortController();
-  Promise.all(["/api/strategies","/api/combinations","/api/portfolios"].map(async url=>{
+  const get=async <T,>(url:string):Promise<T>=>{
    const r=await fetch(url,{signal:c.signal,cache:"no-store"});if(!r.ok)throw Error("api");return r.json();
-  })).then(([ss,cs,ps]:[{id:string;name:string}[],{id:string;name:string}[],Saved[]])=>{
+  };
+   Promise.all([get<{id:string;name:string}[]>("/api/strategies"),get<{id:string;name:string}[]>("/api/combinations"),get<Saved[]>("/api/portfolios")]).then(([ss,cs,ps]:[{id:string;name:string}[],{id:string;name:string}[],Saved[]])=>{
    const list:Choice[]=[...ss.map(s=>({...s,kind:"strategy" as const})),...cs.map(s=>({...s,kind:"combination" as const}))];
    setChoices(list);setRecords(ps);setRows(list.filter(s=>s.kind==="strategy").map(s=>({kind:s.kind,reference:s.id,weight:1})));setReady(true);
   }).catch(()=>{if(!c.signal.aborted)setMessage("Реестр недоступен.");});

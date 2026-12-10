@@ -17,9 +17,10 @@ export function CombinationBuilder(){
  const [loaded,setLoaded]=useState(false);
  useEffect(()=>{
    const c=new AbortController();
-   Promise.all(["/api/strategies","/api/combinations"].map(async url=>{
+   const get=async <T,>(url:string):Promise<T>=>{
      const r=await fetch(url,{signal:c.signal,cache:"no-store"});if(!r.ok)throw Error("api");return r.json();
-   })).then(([specs,records]:[Spec[],Saved[]])=>{
+   };
+   Promise.all([get<Spec[]>("/api/strategies"),get<Saved[]>("/api/combinations")]).then(([specs,records]:[Spec[],Saved[]])=>{
      setCatalog(specs);setSaved(records);
      if(specs.length)setRows([{strategy:specs[0].id,timeframe:"15m",weight:1,parameters:{}}]);
      setLoaded(true);
