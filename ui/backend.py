@@ -108,6 +108,16 @@ def paper_bridge(action=None,payload=None):
     except (OSError,ValueError,TypeError,AttributeError):
         raise HTTPException(503,"Paper state unconfirmed") from None
 
+@app.get("/api/engine/{mode}/control")
+def engine_control_status(mode:Literal["paper","demo","live"]):
+    if mode!="paper": return {"mode":mode,"available":False,"reason":"execution_adapter_not_integrated","paused":None,"halted":None,"live_trading":False}
+    return {**paper_bridge(),"available":True}
+
+@app.post("/api/engine/{mode}/control/{action}")
+def engine_control(mode:Literal["paper","demo","live"],action:Literal["start","pause","emergency","apply"],request:Request):
+    if mode!="paper": raise HTTPException(409,"Execution adapter not integrated")
+    return paper_control(action,request)
+
 @app.get("/api/paper/control")
 def paper_control_status():
     return paper_bridge()
