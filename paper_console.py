@@ -64,9 +64,12 @@ class Console:
         self.worker_thread=None; self.stop_requested=threading.Event(); self.clean_stop_requested=False
         self.bridge_token=os.getenv('OKX_PAPER_BRIDGE_TOKEN')
         if self.bridge_token is not None and len(self.bridge_token)<32: raise ValueError('bridge token too short')
+    def flat(self):
+        r=self.runtime
+        return not r.meta and not r.risk.pending and not r.sim.active and not any(p.quantity for p in r.ledger.positions.values())
     def control_state(self):
         with self.lock:
-            return dict(mode='offline_paper',paused=self.gate.paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,live_trading=False,applied_revision=self.applied_revision,shutdown_requested=self.stop_requested.is_set(),worker_alive=self.worker_thread is not None and self.worker_thread.is_alive(),flat=not self.runtime.meta and not self.runtime.risk.pending)
+            return dict(mode='offline_paper',paused=self.gate.paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,live_trading=False,applied_revision=self.applied_revision,shutdown_requested=self.stop_requested.is_set(),worker_alive=self.worker_thread is not None and self.worker_thread.is_alive(),flat=self.flat())
     def commit_config(self,config,revision):
         # Single durable configuration authority; base input remains immutable.
         saved=dict(base_config_hash=self.base_config_hash,revision=revision or 0,config=config)
@@ -74,7 +77,7 @@ class Console:
     def apply_draft(self,draft):
         # Only settings that this existing SWAP simulator can actually enforce.
         with self.lock:
-            if self.stop_requested.is_set() or not self.gate.paused or self.runtime.risk.halted or self.runtime.sim.halted or self.runtime.meta or self.runtime.risk.pending:
+            if self.stop_requested.is_set() or not self.gate.paused or self.runtime.risk.halted or self.runtime.sim.halted or not self.flat():
                 raise ValueError('paused, flat, reconciled engine required')
             if self.cycle.poll_lock.locked(): raise ValueError('market polling in progress; retry after cycle')
             if draft.get('mode')!='paper' or type(draft.get('revision')) is not int or draft['revision']<1:
@@ -105,17 +108,19 @@ class Console:
             return self.control_state()
     def action(self,action):
         with self.lock:
+            if action not in ('start','pause','emergency'): raise ValueError('unknown action')
+            if action=='start' and (self.stop_requested.is_set() or self.runtime.risk.halted or self.runtime.sim.halted): raise ValueError('halted or shutdown requested')
             self.report=None
+            self.cycle.generation+=1
             if action=='pause':
                 self.gate.paused=True
                 for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
                 try: self.runtime.persist()
-                except Exception:
+                except Exception as exc:
+                    self.gate.paused=True; self.runtime.risk.halted=True; self.error=type(exc).__name__
                     Path(self.cycle.report).unlink(missing_ok=True)
                     raise
             elif action=='start':
-                if self.stop_requested.is_set(): raise ValueError('shutdown requested')
-                if self.runtime.risk.halted or self.runtime.sim.halted: raise ValueError('halted; operator reconciliation required')
                 self.gate.paused=False
             elif action=='emergency':
                 self.gate.paused=True; self.runtime.risk.halted=True
@@ -124,9 +129,6 @@ class Console:
                 except Exception:
                     Path(self.cycle.report).unlink(missing_ok=True)
                     raise
-            else: raise ValueError('unknown action')
-            self.cycle.generation+=1
-            self.report=None  # prior cycle no longer describes current controls
             self.publish_control_observation()
     def publish_control_observation(self):
         try:
@@ -168,7 +170,7 @@ class Console:
         finally:
             with self.lock:
                 self.gate.paused=True
-                clean=self.clean_stop_requested and not self.runtime.risk.halted and not self.runtime.sim.halted and not self.runtime.meta and not self.runtime.risk.pending
+                clean=self.clean_stop_requested and not self.runtime.risk.halted and not self.runtime.sim.halted and self.flat()
                 if not clean: self.runtime.risk.halted=True
                 for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
                 try:
@@ -185,7 +187,7 @@ class Console:
             self.worker_thread.start()
     def request_shutdown(self):
         with self.lock:
-            if not self.gate.paused or self.runtime.meta or self.runtime.risk.pending:
+            if not self.gate.paused or not self.flat():
                 raise ValueError('pause and reconcile all positions before shutdown')
             self.clean_stop_requested=True
             self.cycle.generation+=1
