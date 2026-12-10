@@ -58,3 +58,15 @@ class MultiTests(unittest.TestCase):
         self.p.write_bytes(b'broken')
         restored=MultiRuntime(self.p,self.store,D(10000))
         self.assertTrue(restored.risk.halted)
+
+    def test_identical_checkpoint_does_not_rewrite(self):
+        from unittest.mock import patch
+        with patch('multi_runtime.atomic_write') as write:
+            self.r.persist()
+            write.assert_not_called()
+        self.r.tick('BTC',1,D(99),D(100),D(100))
+        self.assertEqual(MultiRuntime.read(self.p)['version'],1)
+        self.p.write_bytes(b'broken')
+        with self.assertRaises((ValueError,KeyError)):
+            self.r.persist()
+        self.assertTrue(self.r.risk.halted)
