@@ -38,6 +38,7 @@ class PaperCycle:
                     q,size=future.result()
                     if not 0<=self.clock()-q.timestamp<=self.runtime.risk.limits.max_age_ms: raise ValueError('stale quote')
                     quotes[i]=q
+                    # Repeated ticker timestamps must not permit fresh entries indefinitely.
                     if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,size)
                 except Exception as exc: fail(exc)
         if not self.runtime.risk.halted and not self.runtime.sim.halted:
@@ -49,6 +50,7 @@ class PaperCycle:
                     if not rows: raise ValueError('empty history')
                     start=int(rows[0][0]); end=int(rows[-1][0])+interval
                     if end>self.clock() or not validate(rows,bar,start,end)['complete']: raise ValueError('invalid history')
+                    if len(rows)<2: raise ValueError('insufficient history')
                     histories[i,interval]=rows
                 now=self.clock()
                 if any(not 0<=now-q.timestamp<=self.runtime.risk.limits.max_age_ms for q in quotes.values()): raise ValueError('stale quote')

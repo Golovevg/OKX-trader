@@ -58,7 +58,8 @@ def run(config, directory):
         finally:
             stop.set()
             server.server_close()
-            thread.join(timeout=30)
+            # Retain exclusive lock until the worker actually exits; no second writer.
+            thread.join()
             signal.signal(signal.SIGTERM, previous)
 
 

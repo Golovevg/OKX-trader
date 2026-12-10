@@ -82,6 +82,7 @@ class MultiRuntime(ContinuousRuntime):
         with self.lock:
             m=self.meta.get(instrument)
             if not m: return False
+            if self.sim.halted or self.risk.halted: return True
             entry=self.sim.orders[m['entry']]
             if side==entry.side: return True
             self.sim.cancel(entry.id)
@@ -90,6 +91,9 @@ class MultiRuntime(ContinuousRuntime):
                 key='exit:'+entry.id
                 self.sim.submit(Order(key,instrument,-1 if p.quantity>0 else 1,abs(p.quantity),now))
                 m['exit']=key
+            if not p.quantity:
+                if entry.id in self.risk.pending: self.risk.resolve(entry.id,exchange_confirmed=True)
+                del self.meta[instrument]; self.marks.pop(instrument,None)
             self.persist()
             return True
 
@@ -103,7 +107,10 @@ class MultiRuntime(ContinuousRuntime):
                 self.recovered=False
             try:
                 status=self.store.status()
-                if status['mode']!='research': self.sim.halt(); self.risk.halted=True; return []
+                if status['mode']!='research':
+                    self.risk.halted=True
+                    for m in self.meta.values(): self.sim.cancel(m['entry'])
+                    self.persist(); return []
                 if status['paused'] or self.risk.halted:
                     for m in self.meta.values(): self.sim.cancel(m['entry'])
                 m=self.meta.get(instrument); p=self.ledger.positions.get(instrument,Position())
