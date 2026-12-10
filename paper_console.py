@@ -66,11 +66,11 @@ class Console:
         if self.bridge_token is not None and len(self.bridge_token)<32: raise ValueError('bridge token too short')
     def control_state(self):
         with self.lock:
-            return dict(mode='offline_paper',paused=self.gate.paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,live_trading=False,applied_revision=self.applied_revision,worker_alive=self.worker_thread is not None and self.worker_thread.is_alive(),flat=not self.runtime.meta and not self.runtime.risk.pending)
+            return dict(mode='offline_paper',paused=self.gate.paused,halted=self.runtime.risk.halted or self.runtime.sim.halted,live_trading=False,applied_revision=self.applied_revision,shutdown_requested=self.stop_requested.is_set(),worker_alive=self.worker_thread is not None and self.worker_thread.is_alive(),flat=not self.runtime.meta and not self.runtime.risk.pending)
     def apply_draft(self,draft):
         # Only settings that this existing SWAP simulator can actually enforce.
         with self.lock:
-            if not self.gate.paused or self.runtime.risk.halted or self.runtime.sim.halted or self.runtime.meta or self.runtime.risk.pending:
+            if self.stop_requested.is_set() or not self.gate.paused or self.runtime.risk.halted or self.runtime.sim.halted or self.runtime.meta or self.runtime.risk.pending:
                 raise ValueError('paused, flat, reconciled engine required')
             if draft.get('mode')!='paper' or type(draft.get('revision')) is not int or draft['revision']<1:
                 raise ValueError('saved paper revision required')
@@ -104,6 +104,7 @@ class Console:
                 for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
                 self.runtime.persist()
             elif action=='start':
+                if self.stop_requested.is_set(): raise ValueError('shutdown requested')
                 if self.runtime.risk.halted or self.runtime.sim.halted: raise ValueError('halted; operator reconciliation required')
                 self.gate.paused=False
             elif action=='emergency':
