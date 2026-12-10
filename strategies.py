@@ -73,6 +73,6 @@ class StrategyState:
         self.count+=1
         return self.last
 
-def signals(rows, strategy, **parameters):
-    state=StrategyState(strategy,**parameters)
+def signals(rows, strategy, *, fast=50, slow=200, entry=20, exit=10, lookback=60, atr_n=14, atr_mult=2.0):
+    state=StrategyState(strategy,fast=fast,slow=slow,entry=entry,exit=exit,lookback=lookback,atr_n=atr_n,atr_mult=atr_mult)
     return [state.push(row) for row in rows]
