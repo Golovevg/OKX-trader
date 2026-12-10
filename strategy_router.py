@@ -181,9 +181,18 @@ class Scanner:
             slippage = (q.ask-q.bid)/q.bid
             if slippage >= 1: continue
             request = Request(order_id,r.instrument,q.group,s.target,price,stop,q.lot_step,q.min_lots,q.base_per_lot,q.leverage,self.runtime.sim.fee,slippage,q.timestamp)
+            # Write ahead of execution: a crash may skip an entry, but must
+            # never replay a different rule from the same consumed bar group.
+            keys={k for _,_,_,k in candidates[r.instrument]}
+            if self.checkpoint is not None:
+                self.seen.update(keys)
+                self.save()
             decision = self.runtime.submit(request,target,now)
             self.audit.append((order_id,decision.reason))
             if len(self.audit)>1000:del self.audit[:-1000]
-            if decision.accepted: self.seen.update(k for _,_,_,k in candidates[r.instrument])
+            if decision.accepted: self.seen.update(keys)
+            elif self.checkpoint is not None:
+                self.seen.difference_update(keys)
+                self.save()
         self.save()
         return list(self.audit)
