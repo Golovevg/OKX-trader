@@ -4,7 +4,7 @@ from risk_engine import Exposure, Limits
 from financial_model import funding
 from recovery import checksummed, record_row
 from runtime_history import History, preview
-from runtime_cache import bind_runtime
+from runtime_cache import bind_runtime, DiskMap
 import sqlite3
 
 class MultiRuntime(ContinuousRuntime):
@@ -12,32 +12,44 @@ class MultiRuntime(ContinuousRuntime):
         if type(max_positions) is not int or max_positions<1: raise ValueError('max_positions')
         self.path=Path(path); self.store=store; self.lock=RLock(); self.max_positions=max_positions
         self.risk=RiskEngine(limits); self.sim=ExecutionSimulator(); self.ledger=Ledger(capital)
-        self.cash_events={}; self.meta={}; self.marks={}; self.peak=capital; self.recovered=False
+        self.cash_events={}; self._pending_cash={}; self._cash_total=D(0); self.meta={}; self.marks={}; self.peak=capital; self.recovered=False
         self.history=History(self.path); self._history_head=None; self._saved_fills=0; self._saved_orders=0
         backup=self.path.with_name(self.path.name+'.bak')
         if self.path.exists() or backup.exists():
             for p in (self.path,backup):
                 try:
                     s=self.read_envelope(p)
-                    risk=RiskEngine(limits); cache=None
+                    risk=RiskEngine(limits); cache=None; pending_cash={}
                     if s['version']==2:
                         settings=s['sim_settings']
                         if set(settings)!={'fee','latency','last'}: raise ValueError('invalid simulator settings')
                         sim=ExecutionSimulator(D(settings['fee']),settings['latency']); ledger=Ledger(capital)
                         if disk_cache: cache=bind_runtime(sim,ledger,risk)
-                        self.history.restore(s['history_head'],settings,sim,ledger)
+                        events=DiskMap(cache,'cash_events') if cache is not None else {}
+                        self.history.restore(s['history_head'],settings,sim,ledger,events)
                     else:
                         sim=decode(s['sim'].encode()); ledger=Ledger.replay(capital,sim)
                         if disk_cache: cache=bind_runtime(sim,ledger,risk)
+                        events=DiskMap(cache,'cash_events') if cache is not None else {}
                     if D(s['capital'])!=capital: raise ValueError('capital mismatch')
                     marks={k:D(v) for k,v in s['marks'].items()}; meta=s['meta']; peak=D(s['peak'])
                     if not peak.is_finite() or peak<capital: raise ValueError('invalid peak')
                     if type(s.get('clean_shutdown',False)) is not bool: raise ValueError('invalid shutdown seal')
                     if any(v.quantity and k not in meta for k,v in ledger.positions.items()): raise ValueError('missing metadata')
                     ledger.account(marks,{k:D(v['leverage']) for k,v in meta.items()})
-                    events=s.get('cash_events',{})
-                    if not isinstance(events,dict) or any(not D(v['amount']).is_finite() for v in events.values()): raise ValueError('cash events')
-                    self.cash_events=events
+                    if s['version']==2 and 'cash_count' in s:
+                        if 'cash_events' in s or type(s['cash_count']) is not int or len(events)!=s['cash_count']: raise ValueError('cash event count')
+                        cash_total=sum((D(v['amount']) for v in events.values()),D(0))
+                        if cash_total!=D(s['cash_total']): raise ValueError('cash total mismatch')
+                    else:
+                        legacy=s.get('cash_events',{})
+                        if len(events) or not isinstance(legacy,dict): raise ValueError('cash events')
+                        cash_total=D(0)
+                        for k,v in legacy.items():
+                            if not D(v['amount']).is_finite(): raise ValueError('cash events')
+                            events[k]=v; cash_total+=D(v['amount'])
+                        pending_cash=legacy
+                    self.cash_events=events; self._cash_total=cash_total; self._pending_cash=pending_cash
                     if s['version']==2 and s['history_preview']!=preview(sim): raise ValueError('history preview mismatch')
                     self.sim=sim; self.ledger=ledger; self.risk=risk; self.meta=meta; self.marks=marks; self.peak=peak; self.recovered=True; self.risk.halted=True
                     self._cache=cache; self._history_head=None; self._saved_fills=0; self._saved_orders=0
@@ -54,7 +66,9 @@ class MultiRuntime(ContinuousRuntime):
             # Repair primary without replacing the last valid backup.
             if p==backup: atomic_write(self.path,backup.read_bytes())
         else:
-            if disk_cache: self._cache=bind_runtime(self.sim,self.ledger,self.risk)
+            if disk_cache:
+                self._cache=bind_runtime(self.sim,self.ledger,self.risk)
+                self.cash_events=DiskMap(self._cache,'cash_events')
             self.persist()
             self.persist()  # establish both durable copies for a new session
         if disk_cache and not hasattr(self,'_cache'):
@@ -81,6 +95,7 @@ class MultiRuntime(ContinuousRuntime):
             settings=s['sim_settings']
             if set(settings)!={'fee','latency','last'}: raise ValueError('invalid simulator settings')
             s=dict(s,sim=History(path).load(s['history_head'],settings))
+            if 'cash_count' in s: s['cash_events']=History(path).load_cash(s['history_head'])
         return s
     def persist(self,*,clean_shutdown=False):
         if clean_shutdown and (self.store.status().get('paused') is not True or self.risk.halted or self.sim.halted or self.meta or self.marks or self.risk.pending or any(p.quantity for p in self.ledger.positions.values()) or self.sim.active or not self.healthy_account()):
@@ -91,15 +106,15 @@ class MultiRuntime(ContinuousRuntime):
             if len(self.sim.orders)-self._saved_orders>len(dirty): raise ValueError('untracked orders')
             head=self._history_head
             from itertools import islice
-            ids=iter(sorted(dirty)); fills=iter(range(self._saved_fills,len(self.sim.fills)))
+            ids=iter(sorted(dirty)); fills=iter(range(self._saved_fills,len(self.sim.fills))); cash=iter(self._pending_cash.items())
             while True:
-                order_ids=list(islice(ids,1000)); fill_ids=list(islice(fills,1000))
-                if not order_ids and not fill_ids:
+                order_ids=list(islice(ids,1000)); fill_ids=list(islice(fills,1000)); cash_rows=list(islice(cash,1000))
+                if not order_ids and not fill_ids and not cash_rows:
                     if head==self._history_head: self.history.append(head,[],[])
                     break
                 new_fills=self.sim.fills[fill_ids[0]:fill_ids[-1]+1] if fill_ids else []
-                head=self.history.append(head,[record_row(self.sim.orders[k]) for k in order_ids],[record_row(f) for f in new_fills])
-            s=dict(version=2,clean_shutdown=clean_shutdown,risk_limits=self.limit_identity(),cash_events=self.cash_events,capital=str(self.ledger.capital),history_head=head,history_preview=preview(self.sim),sim_settings=dict(fee=str(self.sim.fee),latency=self.sim.latency,last=self.sim.last),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
+                head=self.history.append(head,[record_row(self.sim.orders[k]) for k in order_ids],[record_row(f) for f in new_fills],cash_rows)
+            s=dict(version=2,clean_shutdown=clean_shutdown,risk_limits=self.limit_identity(),cash_count=len(self.cash_events),cash_total=str(self._cash_total),capital=str(self.ledger.capital),history_head=head,history_preview=preview(self.sim),sim_settings=dict(fee=str(self.sim.fee),latency=self.sim.latency,last=self.sim.last),meta=self.meta,marks={k:str(v) for k,v in self.marks.items()},peak=str(self.peak))
             if self.path.exists():
                 old=self.path.read_bytes()
                 envelope=json.loads(old); previous=envelope['state']
@@ -120,10 +135,10 @@ class MultiRuntime(ContinuousRuntime):
         except Exception:
             self.sim.halt(); self.risk.halted=True; raise
     def _history_committed(self,head):
-        self._history_head=head; self._saved_fills=len(self.sim.fills); self._saved_orders=len(self.sim.orders); self.sim.changed_orders.clear()
+        self._history_head=head; self._saved_fills=len(self.sim.fills); self._saved_orders=len(self.sim.orders); self.sim.changed_orders.clear(); self._pending_cash.clear()
     def account(self):
         a=self.ledger.account(self.marks,{k:D(v['leverage']) for k,v in self.meta.items()})
-        cash=sum((D(v['amount']) for v in self.cash_events.values()),D(0))
+        cash=self._cash_total
         a['cash_adjustments']=cash; a['equity']+=cash; a['free_margin']+=cash
         return a
     def accrue_funding(self,instrument,t,mark,rate):
@@ -138,7 +153,8 @@ class MultiRuntime(ContinuousRuntime):
             if t<self.sim.last.get(instrument,-1): raise ValueError('late settlement')
             p=self.ledger.positions.get(instrument,Position())
             amount=funding(p.quantity,mark,rate)
-            self.cash_events[key]=dict(inputs=payload,amount=str(amount))
+            event=dict(inputs=payload,amount=str(amount))
+            self.cash_events[key]=event; self._pending_cash[key]=event; self._cash_total+=amount
             a=self.account(); self.peak=max(self.peak,a['equity'])
             if a['equity']<=self.peak*(1-self.risk.limits.drawdown) or a['free_margin']<0:
                 self.risk.halted=True

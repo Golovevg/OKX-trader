@@ -31,14 +31,16 @@ class History:
         item=c.execute('SELECT payload FROM segments WHERE digest=?',(digest,)).fetchone()
         if item is None or hashlib.sha256(item[0]).hexdigest()!=digest: raise ValueError('invalid history segment')
         return item[0]
-    def append(self,parent,orders,fills):
-        if not orders and not fills and parent is None: return None
+    def append(self,parent,orders,fills,cash=()):
+        if not orders and not fills and not cash and parent is None: return None
         if parent is not None and not self.path.is_file(): raise ValueError('missing history database')
-        if not orders and not fills:
+        if not orders and not fills and not cash:
             with closing(sqlite3.connect(self.path.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as c:
                 self.segment(c,parent)
             return parent
-        data=canonical(dict(parent=parent,orders=orders,fills=fills))
+        payload=dict(parent=parent,orders=orders,fills=fills)
+        if cash: payload['cash']=list(cash)
+        data=canonical(payload)
         digest=hashlib.sha256(data).hexdigest()
         with closing(sqlite3.connect(self.path,timeout=5)) as c,c:
             c.execute('PRAGMA synchronous=FULL')
@@ -64,18 +66,27 @@ class History:
                 try: c.execute('INSERT INTO ancestry(digest) VALUES (?)',(head,))
                 except sqlite3.IntegrityError as exc: raise ValueError('invalid history chain') from exc
                 data=json.loads(self.segment(c,head))
-                if set(data)!={'parent','orders','fills'} or not isinstance(data['orders'],list) or not isinstance(data['fills'],list): raise ValueError('invalid history payload')
+                if set(data) not in ({'parent','orders','fills'},{'parent','orders','fills','cash'}) or not isinstance(data['orders'],list) or not isinstance(data['fills'],list) or not isinstance(data.get('cash',[]),list): raise ValueError('invalid history payload')
                 head=data['parent']
             def rows():
                 with closing(c.execute('SELECT digest FROM ancestry ORDER BY seq DESC')) as cursor:
                     for (digest,) in cursor:
                         yield json.loads(self.segment(c,digest))
             yield rows
-    def restore(self,head,settings,sim,ledger):
+    @staticmethod
+    def restore_cash(data,cash_events):
+        total=D(0)
+        for key,value in data.get('cash',[]):
+            if not isinstance(key,str) or not key or key in cash_events or not isinstance(value,dict) or not D(value['amount']).is_finite(): raise ValueError('invalid cash history')
+            cash_events[key]=value
+            total+=D(value['amount'])
+        return total
+    def restore(self,head,settings,sim,ledger,cash_events):
         """Rebuild the working index in two streaming passes; verify every fill."""
         restore_last(sim,settings['last'])
         with self.segments(head) as rows:
             for data in rows():
+                self.restore_cash(data,cash_events)
                 for raw in data['orders']:
                     o=decode_order(raw)
                     sim.orders[o.id]=o
@@ -89,6 +100,11 @@ class History:
         if any(ledger.filled_by_order.get(k,D(0))!=o.filled for k,o in sim.orders.items()):
             raise ValueError('fill totals mismatch')
         sim.halt()
+    def load_cash(self,head):
+        cash={}
+        with self.segments(head) as rows:
+            for data in rows(): self.restore_cash(data,cash)
+        return cash
     def load(self,head,settings):
         """Explicit full export for compatibility; not used during normal startup."""
         orders={}; fills=[]

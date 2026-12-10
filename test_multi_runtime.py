@@ -132,7 +132,7 @@ class MultiTests(unittest.TestCase):
         import json
         self.enter()
         state=MultiRuntime.read(self.p)
-        legacy={k:v for k,v in state.items() if k not in ('history_head','history_preview','sim_settings')}
+        legacy={k:v for k,v in state.items() if k not in ('history_head','history_preview','sim_settings','cash_count','cash_total')}
         legacy['version']=1
         atomic_write(self.p,checksummed(legacy)[0])
         old=MultiRuntime(self.p,self.store,D(10000))
@@ -181,3 +181,25 @@ class MultiTests(unittest.TestCase):
         self.assertEqual(recovered.sim.fills,self.r.sim.fills)
         self.assertEqual(recovered.account(),self.r.account())
         self.assertTrue(recovered.risk.halted)
+
+    def test_funding_history_is_disk_backed_and_balance_restores(self):
+        from runtime_cache import DiskMap
+        from execution_sim import Order
+        r=self.r
+        r.sim.submit(Order('funding-entry','BTC',1,D(1),0))
+        f=r.sim.tick('BTC',1,D(99),D(100),D(1))[0]
+        r.ledger.apply(r.sim.orders[f.order_id],f)
+        r.meta['BTC']=dict(entry='funding-entry',stop='90',target='120',leverage='1',exit=None)
+        r.marks['BTC']=D(100)
+        self.assertIsInstance(r.cash_events,DiskMap)
+        for t in range(2,42):
+            self.assertTrue(r.accrue_funding('BTC',t,D(100),D('.0001')))
+        self.assertEqual(r.account()['cash_adjustments'],D('-.4'))
+        state=MultiRuntime.read_envelope(self.p)
+        self.assertNotIn('cash_events',state)
+        self.assertEqual(state['cash_count'],40)
+        restored=MultiRuntime(self.p,self.store,D(10000))
+        self.assertEqual(restored.account(),r.account())
+        self.assertFalse(restored.accrue_funding('BTC',41,D(100),D('.0001')))
+        with self.assertRaises(ValueError): restored.accrue_funding('BTC',41,D(100),D('.0002'))
+        self.assertEqual(len(restored.cash_events),40)
