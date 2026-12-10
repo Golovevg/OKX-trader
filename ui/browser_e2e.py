@@ -22,6 +22,7 @@ def run():
         for a in ("ETH","SOL","BNB","XRP","DOT","LINK"):
             page.get_by_role("button",name=a,exact=True).click()
         page.get_by_role("button",name="SWAP",exact=True).click()
+        page.get_by_role("button",name="SPOT",exact=True).click()
         for f in ("15m","1H","4H","1Dutc"):
             page.get_by_role("button",name=f,exact=True).click()
         for risk in ("0.25","1","1.5","2"):

@@ -3,6 +3,7 @@ All instruments use one bar interval and exactly the same timestamp grid.
 Contract units and carry are explicit scenario inputs, not exchange facts.
 """
 from dataclasses import dataclass
+from margin_accounting import open_position
 from decimal import Decimal as D
 from math import isfinite
 from collections import Counter
@@ -50,7 +51,7 @@ def consensus(signals):
 def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_peak=None, funding_adverse_multiplier=D(1)):
     """Deterministic, sorted-instrument order; exits precede new entries.
     Drawdown stress uses simultaneous adverse extremes of surviving positions.
-    Swap funding at bar open uses candle open as an explicit mark-price proxy. Margin carry charges a conservative full bar with high-price conversion for short interest; open-time exits incur no new bar charge. No liquidation or maintenance model.
+    Swap funding at bar open uses candle open as an explicit mark-price proxy. Margin interest accrues in debt currency for a full exposed bar; open-time exits incur no new bar charge. Interest is valued at the current mark and converted at unwind. No liquidation or maintenance model.
     Returns Decimal monetary values. Only synthetic tests establish correctness.
     """
     funding_adverse_multiplier=dec(funding_adverse_multiplier)
@@ -103,7 +104,7 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
     fees = slip = carry_total = D(0)
     positions = {}; blocked = {}; trades = []; curve = []; rejected = Counter()
     def equity(marks):
-        return cash + sum(p['q']*p['side']*(marks[k]-p['entry']) for k,p in positions.items())
+        return cash + sum((p['margin_model'].mark(marks[k],D(0),D(0))['equity']-p['margin_model'].collateral+p['fee']) if 'margin_model' in p else p['q']*p['side']*(marks[k]-p['entry']) for k,p in positions.items())
     def mark(marks):
         nonlocal peak,max_dd
         e = equity(marks)
@@ -118,7 +119,19 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
         fill = price*(1-p['side']*sp.slippage)
         fee = p['q']*fill*sp.fee
         pnl = p['q']*p['side']*(fill-p['entry'])
-        cash += pnl-fee; fees += fee; slip += p['q']*abs(fill-price)
+        if 'margin_model' in p:
+            model=p['margin_model']
+            settled=model.settle(fill,sp.fee)
+            # Entry fee already deducted from cash; accrued interest stays
+            # in its original currency until valuation/repayment.
+            pnl=p['q']*p['side']*(fill-p['entry'])
+            fee=model.mark(fill,sp.fee,D(0))['exit_fee']
+            p['carry']=model.base_interest*fill+model.quote_interest
+            cash+=settled['pnl']+p['fee']
+            nonlocal carry_total
+            carry_total+=p['carry']
+        else:cash += pnl-fee
+        fees += fee; slip += p['q']*abs(fill-price)
         trades.append(dict(instrument=k,side=p['side'],entry_ts=p['ts'],exit_ts=ts,entry=p['entry'],exit=fill,quantity=p['q'],net=pnl-fee-p['fee']-p['carry'],reason=reason))
     def flatten(marks,ts,reason):
         for k in sorted(positions):
@@ -175,6 +188,8 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
                 q=decision.lots*sp.base_per_lot; fill=price*(1+side*sp.slippage); fee=q*fill*sp.fee
                 cash-=fee; fees+=fee; slip+=q*abs(fill-price)
                 positions[k]=dict(id=oid,side=side,q=q,entry=fill,stop=stop,ts=ts,fee=fee,carry=D(0),borrow=q*fill*(1-1/sp.leverage))
+                if sp.market=='margin':
+                    positions[k]['margin_model']=open_position(side,q,fill,sp.leverage,sp.fee)
                 engine.resolve(oid,exchange_confirmed=True) # synthetic synchronous fill only
                 mark(op)
             if engine.halted: flatten(op,ts,'drawdown')
@@ -183,8 +198,8 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
         for k,p in positions.items():
             sp=series[k].spec
             if sp.market=='margin':
-                cost=(p['borrow'] if p['side']==1 else p['q']*prices[k][i][1])*carries[k][i]
-                cash-=cost; carry_total+=cost; p['carry']+=cost
+                rate=carries[k][i]
+                p['margin_model']=p['margin_model'].accrue(rate,rate)
         for k in sorted(positions):
             p=positions[k]; _,h,l,_=prices[k][i]
             if (p['side']==1 and l<=p['stop']) or (p['side']==-1 and h>=p['stop']):

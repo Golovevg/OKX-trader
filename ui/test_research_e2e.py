@@ -33,7 +33,7 @@ class ResearchE2E(unittest.TestCase):
                 if missing and i==100:continue
                 w.writerow([self.start+i*300000,"100","100","100","100","1","1","100","1"])
     def submit(self,**changes):
-        p=self.client.post("/api/experiments",json={**{"name":"Synthetic flat E2E","strategy":"momentum","assets":["BTC"],"timeframes":["5m"],"markets":["SPOT"],"risks_pct":[0.5],"start":"2025-01-01","validation_start":"2025-01-03","holdout_start":"2025-01-04","end_exclusive":"2025-01-05"},**changes})
+        p=self.client.post("/api/experiments",json={**{"name":"Synthetic flat E2E","strategy":"momentum","assets":["BTC"],"timeframes":["5m"],"markets":["MARGIN"],"risks_pct":[0.5],"start":"2025-01-01","validation_start":"2025-01-03","holdout_start":"2025-01-04","end_exclusive":"2025-01-05"},**changes})
         self.assertEqual(p.status_code,201,p.text)
         r=self.client.post("/api/experiments/"+p.json()["id"]+"/run")
         self.assertEqual(r.status_code,202,r.text)
