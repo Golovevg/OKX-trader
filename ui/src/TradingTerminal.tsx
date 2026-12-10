@@ -4,6 +4,12 @@ const labels:Record<string,string>={equity:"Капитал",free_margin:"Сво�
 export function TradingTerminal(){
  const [s,setS]=useState<Snapshot|null>(null);
  const [failed,setFailed]=useState(false);
+ const [demo,setDemo]=useState<{total_equity_usd:string;position_records:number;pending_order_records:number;observed_at:string}|null>(null);
+ const [demoBusy,setDemoBusy]=useState(false);
+ async function observeDemo(){
+  setDemoBusy(true);setDemo(null);
+  try{const r=await fetch('/api/engine/demo/account',{headers:{'X-Paper-Control':'1'},cache:'no-store',signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error();const v=await r.json();if(v.mode!=='demo'||v.read_connected!==true||v.live_trading!==false||v.execution_available!==false)throw Error();setDemo(v);}catch{setDemo(null);}finally{setDemoBusy(false);}
+ }
  const [mode,setMode]=useState<'paper'|'demo'|'live'>('paper');
  const [control,setControl]=useState<{paused:boolean|null;halted:boolean|null;available:boolean;flat?:boolean;worker_alive?:boolean;shutdown_requested?:boolean;launch_supported?:boolean}|null>(null);
  const generation=useRef(0);
@@ -35,7 +41,8 @@ export function TradingTerminal(){
  const chart=values.length>1&&values.every(Number.isFinite);
  return <section className="panel terminal">
   <h2>Торговый контур</h2>
-  <label>Режим<select value={mode} disabled={busy} onChange={e=>{generation.current++;setControl(null);setS(null);setMessage('');setMode(e.target.value as typeof mode);}}><option value="paper">Paper</option><option value="demo">Demo</option><option value="live">Live</option></select></label>
+  <label>Режим<select value={mode} disabled={busy||demoBusy} onChange={e=>{generation.current++;setControl(null);setS(null);setDemo(null);setMessage('');setMode(e.target.value as typeof mode);}}><option value="paper">Paper</option><option value="demo">Demo</option><option value="live">Live</option></select></label>
+  {mode==='demo'&&<section><button disabled={demoBusy} onClick={()=>void observeDemo()}>Обновить состояние Demo-счёта</button><p>{demoBusy?'Запрос к OKX…':demo?'Получено наблюдение; сверка и исполнение не подтверждены.':'Нет подтверждённых данных Demo'}</p>{demo&&<dl><dt>Капитал (USD)</dt><dd>{demo.total_equity_usd}</dd><dt>Записей позиций</dt><dd>{demo.position_records}</dd><dt>Записей активных ордеров</dt><dd>{demo.pending_order_records}</dd><dt>Время наблюдения</dt><dd>{new Date(demo.observed_at).toLocaleString('ru-RU')}</dd></dl>}</section>}
   {mode!=='paper'&&<p role="status">Адаптер исполнения не подключён. Команды заблокированы; данные Paper не отображаются.</p>}
   <p>{control?.available?'Связь с управляющим API подтверждена':'Управляющий API недоступен'}</p>
   <p>{control?.available?`Рабочий поток: ${control.worker_alive?'активен':'не подтверждён'} · Пауза: ${control.paused?'да':'нет'} · Остановка: ${control.halted?'да':'нет'}`:''}</p>
@@ -52,6 +59,6 @@ export function TradingTerminal(){
   <h2>Исполнения из контрольной точки</h2><p>Контрольная точка: {s?.checkpoint_state==="checksum_ok"?"Контрольная сумма верна":s?.checkpoint_state==="invalid"?"Повреждена":"Недоступна"}. Снимок независим от отчёта.</p>
   {s?.fills?<div className="table-scroll"><table><thead><tr>{["Время","Инструмент","Сторона","Количество","Цена","Комиссия"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{[...s.fills].reverse().map(f=><tr key={f.order_id+":"+f.timestamp_ms}><td>{new Date(f.timestamp_ms).toLocaleString("ru-RU")}</td><td>{f.instrument}</td><td>{f.side===1?"Покупка":"Продажа"}</td><td>{f.quantity}</td><td>{f.price}</td><td>{f.fee}</td></tr>)}</tbody></table>{!s.fills.length&&<p>Нет исполнений в контрольной точке</p>}</div>:<p>Неизвестно</p>}
   <h2>Журнал решений сканера</h2>{s?.audit?<div className="table-scroll"><table><thead><tr><th>Идентификатор</th><th>Причина</th></tr></thead><tbody>{[...s.audit].reverse().map((a,i)=><tr key={i}><td>{a.order_id}</td><td>{a.reason}</td></tr>)}</tbody></table>{!s.audit.length&&<p>Нет записей в отчёте</p>}</div>:<p>Неизвестно</p>}
-  <p>Demo и Live не подключены. Управление только существующим локальным paper-процессом. Запуск процесса требует предварительной настройки локального размещения оператором.</p>
+  <p>Исполнение Demo и Live не подключено. Управление только существующим локальным paper-процессом. Запуск процесса требует предварительной настройки локального размещения оператором.</p>
  </section>;
 }
