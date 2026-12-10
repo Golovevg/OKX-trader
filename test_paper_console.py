@@ -111,3 +111,21 @@ class ConsoleTests(unittest.TestCase):
   del self.r.runtime.meta['test']
   self.assertTrue(self.r.request_shutdown()['paused'])
   self.assertTrue(self.r.stop_requested.is_set())
+
+ def test_failed_control_persistence_invalidates_report(self):
+  from unittest.mock import patch
+  self.r.action('start')
+  path=self.p/'state'/'report.json'
+  with patch.object(self.r.runtime,'persist',side_effect=OSError('disk')):
+   with self.assertRaises(OSError): self.r.action('emergency')
+  self.assertFalse(path.exists())
+  self.assertTrue(self.r.gate.paused)
+  self.assertTrue(self.r.runtime.risk.halted)
+ def test_failed_cycle_persistence_invalidates_report(self):
+  from unittest.mock import patch
+  self.r.action('start')
+  path=self.p/'state'/'report.json'
+  with patch.object(self.r.cycle,'step',side_effect=RuntimeError('cycle')),patch.object(self.r.runtime,'persist',side_effect=OSError('disk')):
+   self.r.step()
+  self.assertFalse(path.exists())
+  self.assertTrue(self.r.runtime.risk.halted)
