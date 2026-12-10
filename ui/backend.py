@@ -1,9 +1,12 @@
 """Research UI shell. No trading endpoints or credentials."""
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import os
+import json
+from urllib.request import Request as URLRequest, build_opener, ProxyHandler, HTTPRedirectHandler
+from urllib.error import HTTPError
 from strategy_catalog import catalog
 from combinations import Combination, save, list_saved
 from experiments import Experiment, save_experiment, experiments
@@ -80,6 +83,42 @@ def terminal():
 @app.get("/api/monitor")
 def monitoring():
     return monitor()
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs): return None
+
+def paper_bridge(action=None):
+    token=os.getenv("OKX_PAPER_BRIDGE_TOKEN")
+    if not token or len(token)<32: raise HTTPException(503,"Paper bridge not configured")
+    try:
+        port=int(os.getenv("OKX_PAPER_BRIDGE_PORT","8765"))
+        if not 1<=port<=65535: raise ValueError("port")
+        endpoint="http://127.0.0.1:"+str(port)+"/bridge/"+(action or "status")
+        req=URLRequest(endpoint,data=b"" if action else None,headers={"Authorization":"Bearer "+token},method="POST" if action else "GET")
+        with build_opener(ProxyHandler({}),NoRedirect()).open(req,timeout=5) as response:
+            raw=response.read(4097)
+        if len(raw)>4096: raise ValueError("response size")
+        result=json.loads(raw)
+        if result.get("mode")!="offline_paper" or result.get("live_trading") is not False or any(type(result.get(k)) is not bool for k in ("paused","halted")):
+            raise ValueError("unsafe response")
+        return result
+    except HTTPError as exc:
+        if exc.code==409: raise HTTPException(409,"Paper command rejected") from None
+        raise HTTPException(503,"Paper state unconfirmed") from None
+    except (OSError,ValueError,TypeError,AttributeError):
+        raise HTTPException(503,"Paper state unconfirmed") from None
+
+@app.get("/api/paper/control")
+def paper_control_status():
+    return paper_bridge()
+
+@app.post("/api/paper/control/{action}")
+def paper_control(action:Literal["start","pause","emergency"],request:Request):
+    # No cross-origin or remote control; native loopback deployment only.
+    host=request.headers.get("host","")
+    if host.split(":")[0] not in ("127.0.0.1","localhost") or request.headers.get("origin")!="http://"+host or request.headers.get("x-paper-control")!="1":
+        raise HTTPException(403,"Local same-origin control required")
+    return paper_bridge(action)
 
 @app.get("/api/jobs")
 def research_jobs():
