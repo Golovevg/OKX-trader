@@ -167,3 +167,15 @@ class ConsoleTests(unittest.TestCase):
    release.set(); poll.join(6)
   self.assertFalse(poll.is_alive())
   self.assertTrue(self.r.runtime.risk.halted)
+
+ def test_apply_draft_rejects_active_poll_without_mutation(self):
+  draft=dict(mode='paper',revision=1,capital='100',reserve_pct='0',risk_pct='.25',drawdown_pct='10',markets={k:dict(enabled=k=='SWAP',weight_pct='100' if k=='SWAP' else '0',leverage='2' if k=='SWAP' else None) for k in ('SWAP','SPOT','MARGIN','FUTURES')})
+  before=self.r.snapshot()['config']
+  with self.r.cycle.poll_lock:
+   with self.assertRaisesRegex(ValueError,'market polling'):
+    self.r.apply_draft(draft)
+  self.assertEqual(self.r.config,before)
+  self.assertFalse(self.r.settings_path.exists())
+  self.r.report={'timestamp':1}
+  self.r.apply_draft(draft)
+  self.assertIsNone(self.r.report)
