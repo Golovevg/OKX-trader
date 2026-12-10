@@ -36,6 +36,8 @@ class Scanner:
             raise ValueError('invalid rules')
 
     def scan(self, histories, quotes, now):
+        # Old bar keys cannot become eligible again under the freshness gate.
+        self.seen={k for k in self.seen if now-k[3]<2*k[2]}
         candidates = {}
         for r in self.rules:
             rows = histories.get((r.instrument,r.interval_ms), [])
@@ -76,5 +78,6 @@ class Scanner:
             request = Request(order_id,r.instrument,q.group,s.target,price,stop,q.lot_step,q.min_lots,q.base_per_lot,q.leverage,self.runtime.sim.fee,D(0),q.timestamp)
             decision = self.runtime.submit(request,target,now)
             self.audit.append((order_id,decision.reason))
+            if len(self.audit)>1000:del self.audit[:-1000]
             if decision.accepted: self.seen.update(k for _,_,_,k in candidates[r.instrument])
         return list(self.audit)

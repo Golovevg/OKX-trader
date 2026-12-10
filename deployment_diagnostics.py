@@ -19,9 +19,13 @@ def inspect_db(path):
             c.execute("PRAGMA query_only=ON")
             tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             result={"state":"ok" if c.execute("PRAGMA quick_check(1)").fetchone()[0]=="ok" else "integrity_error"}
+            required={"capital_state","capital_reservations","intents","order_state","order_events"}
+            missing=required-tables
+            if missing:return {"state":"schema_incomplete","missing_tables":sorted(missing)}
             if "capital_state" in tables:
                 r=c.execute("SELECT policy IS NOT NULL,halted FROM capital_state WHERE singleton=1").fetchone()
-                result["policy_configured"]=bool(r[0]) if r else None
+                if r is None:return {"state":"schema_incomplete","missing_state":True}
+                result["policy_configured"]=bool(r[0])
                 result["halted"]=bool(r[1]) if r else None
             if "capital_reservations" in tables:
                 result["held_reservations"]=c.execute("SELECT count(*) FROM capital_reservations WHERE state='held'").fetchone()[0]

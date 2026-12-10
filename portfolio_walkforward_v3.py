@@ -12,8 +12,10 @@ def daily_sharpe(curve, initial, step=300000):
     for t,e in curve:
         days.setdefault(t//86400000, []).append((t,e))
     returns=[]; previous=None; previous_day=None
+    if curve and curve[0][0]%86400000==0:
+        previous=D(str(initial));previous_day=curve[0][0]//86400000-1
     for day, rows in sorted(days.items()):
-        if len(rows)!=86400000//step or rows[0][0]!=day*86400000 or rows[-1][0]+step!=(day+1)*86400000:
+        if [t for t,e in rows]!=list(range(day*86400000,(day+1)*86400000,step)):
             previous=None; continue
         end=rows[-1][1]
         if previous is not None and previous_day==day-1 and previous>0:

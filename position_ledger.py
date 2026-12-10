@@ -11,12 +11,15 @@ class Position:
 class Ledger:
     def __init__(self, capital):
         if not positive(capital): raise ValueError('invalid capital')
-        self.capital=capital; self.positions={}; self.realized=D(0); self.fees=D(0); self.seen=set()
+        self.capital=capital; self.positions={}; self.realized=D(0); self.fees=D(0); self.seen=set(); self.filled_by_order={}
 
     def apply(self, order, fill):
         key=(fill.order_id,fill.timestamp_ms)
         if key in self.seen or fill.order_id!=order.id or order.side not in (-1,1) or not positive(fill.quantity) or not positive(fill.price) or not isinstance(fill.fee,D) or not fill.fee.is_finite() or fill.fee<0:
             raise ValueError('invalid or duplicate fill')
+        if not positive(order.quantity) or type(fill.timestamp_ms) is not int or fill.timestamp_ms<=order.submitted_ms:raise ValueError("Invalid fill bounds")
+        prior=self.filled_by_order.get(order.id,D(0))
+        if prior+fill.quantity>order.quantity:raise ValueError("Order overfill")
         p=self.positions.get(order.instrument,Position()); delta=order.side*fill.quantity
         q=p.quantity+delta
         if p.quantity*delta<0:
@@ -26,7 +29,7 @@ class Ledger:
         else:
             entry=(abs(p.quantity)*p.entry+abs(delta)*fill.price)/abs(q)
         self.positions[order.instrument]=Position(q,entry)
-        self.fees+=fill.fee; self.seen.add(key)
+        self.fees+=fill.fee; self.seen.add(key); self.filled_by_order[order.id]=prior+fill.quantity
 
     @classmethod
     def replay(cls, capital, sim):

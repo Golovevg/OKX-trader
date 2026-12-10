@@ -14,10 +14,14 @@ def reconcile_account(client,orders,fills):
             except (ValueError,KeyError,TypeError,ArithmeticError,OSError):issues.append("fill_ledger_conflict")
     states=orders.states()
     known={s["ord_id"]:s for s in states if s["ord_id"]}
+    intents={e["id"]:e["payload"] for e in orders.entries()}
     sums={}
     for f in fills.entries():
         oid=f["ordId"]
         if oid not in known:issues.append("unattributed_fill")
+        else:
+            intent=intents.get(known[oid]["id"],{})
+            if f["instId"]!=intent.get("instId") or f["side"]!=intent.get("side"):issues.append("fill_identity_mismatch")
         sums[oid]=sums.get(oid,D(0))+decimal(f["fillSz"])
     for oid,s in known.items():
         if sums.get(oid,D(0))!=decimal(s["filled"]):issues.append("fill_quantity_mismatch")

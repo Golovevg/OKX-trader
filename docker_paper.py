@@ -39,10 +39,16 @@ def run(config, directory):
         console, server = make_server(config, directory)
         stop = threading.Event()
 
+        failures=[]
         def worker():
-            while not stop.is_set():
-                console.step()
-                stop.wait(console.config['interval'])
+            try:
+                while not stop.is_set():
+                    console.step()
+                    stop.wait(console.config['interval'])
+            except Exception as exc:
+                failures.append(type(exc).__name__)
+                stop.set()
+                server.shutdown()
 
         def terminate(signum, frame):
             raise KeyboardInterrupt
@@ -61,6 +67,7 @@ def run(config, directory):
             # Retain exclusive lock until the worker actually exits; no second writer.
             thread.join()
             signal.signal(signal.SIGTERM, previous)
+        if failures:raise RuntimeError("Paper worker failed: "+failures[0])
 
 
 def main():
