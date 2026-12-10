@@ -22,19 +22,40 @@ def refresh_specs(config,get=public_get):
             s[k]=str(d)
     c['specifications_verified']=True; return c
 
+HISTORY_RECENT=500
+DAY_MS=86400000
+
+def compact_history(samples):
+    """Retain the latest samples and the last observation of every older UTC day."""
+    recent=samples[-HISTORY_RECENT:]
+    older={}
+    for row in samples[:-HISTORY_RECENT]:
+        day=row[0]//DAY_MS
+        if day not in older or row[0]>older[day][0]: older[day]=row
+    return sorted(older.values(),key=lambda row:row[0])+recent
+
 class Dashboard(Console):
     def __init__(self,config,directory):
-        super().__init__(config,directory); self.history_path=Path(directory)/'equity_history.json'; self.history=json.loads(self.history_path.read_text()) if self.history_path.exists() else []
+        super().__init__(config,directory)
+        self.history_path=Path(directory)/'equity_history.json'
+        self.history=compact_history(json.loads(self.history_path.read_text())) if self.history_path.exists() else []
+        self._stats_key=None; self._stats=None
     def step(self):
         super().step()
         with self.lock:
             if self.report and not self.report['error'] and not self.error:
                 t=self.report['timestamp']; e=str(self.runtime.account()['equity']); peak=str(self.runtime.peak)
                 if not self.history or t>self.history[-1][0]:
-                    self.history.append([t,e,peak]); atomic_write(self.history_path,canonical(self.history))
+                    self.history=compact_history(self.history+[[t,e,peak]])
+                    atomic_write(self.history_path,canonical(self.history))
     def snapshot(self):
         with self.lock:
-            s=super().snapshot(); s['analytics']=trade_stats(self.runtime); s['sharpe']=daily_sharpe([(t,e) for t,e,p in self.history]); s['history']=self.history[-500:]; return s
+            s=super().snapshot()
+            key=(id(self.runtime.sim),len(self.runtime.sim.fills))
+            if key!=self._stats_key:
+                self._stats=trade_stats(self.runtime); self._stats_key=key
+            from copy import deepcopy
+            s['analytics']=deepcopy(self._stats); s['sharpe']=daily_sharpe([(t,e) for t,e,p in self.history]); s['history']=deepcopy(self.history[-HISTORY_RECENT:]); return s
 
 def render(s,token):
     esc=lambda x:html.escape(str(x)); fmt=lambda x:'N/A' if x is None else esc(x)
