@@ -52,22 +52,36 @@ class PaperCycle:
             for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
         # Fetch independently; process valid quotes without waiting for a slow peer.
         def fetch(i):
-            rows=self.get('/api/v5/market/ticker',dict(instId=i))
-            if len(rows)!=1 or rows[0]['instId']!=i: raise ValueError('ticker identity')
-            r=rows[0]; q=replace(self.specs[i],timestamp=int(r['ts']),bid=D(r['bidPx']),ask=D(r['askPx']))
-            size=min(D(r['bidSz']),D(r['askSz']))*q.base_per_lot
-            if not positive(q.bid) or not positive(q.ask) or q.bid>q.ask or not size.is_finite() or size<0: raise ValueError('invalid quote')
-            return q,size
+            rows=self.get('/api/v5/market/books',dict(instId=i,sz='20'))
+            if len(rows)!=1: raise ValueError('book snapshot count')
+            r=rows[0]; spec=self.specs[i]
+            if 'instId' in r and r['instId']!=i: raise ValueError('book identity')
+            def levels(raw,side):
+                if not 1<=len(raw)<=20: raise ValueError('invalid book depth')
+                out=[]
+                for x in raw:
+                    if len(x)!=4: raise ValueError('invalid book schema')
+                    price,qty=D(x[0]),D(x[1])*spec.base_per_lot
+                    if not positive(price) or not positive(qty): raise ValueError('invalid book level')
+                    out.append((price,qty))
+                if any(side*(b[0]-a[0])<=0 for a,b in zip(out,out[1:])):
+                    raise ValueError('unordered book')
+                return tuple(out)
+            bids,asks=levels(r['bids'],-1),levels(r['asks'],1)
+            q=replace(spec,timestamp=int(r['ts']),bid=bids[0][0],ask=asks[0][0])
+            if q.bid>=q.ask: raise ValueError('crossed or locked book')
+            return q,(bids,asks)
         with ThreadPoolExecutor(max_workers=min(8,max(1,len(self.specs)))) as pool:
             futures={pool.submit(fetch,i):i for i in sorted(self.specs)}
             for future in as_completed(futures):
                 i=futures[future]
                 try:
-                    q,size=future.result()
+                    q,book=future.result()
                     if not 0<=self.clock()-q.timestamp<=self.runtime.risk.limits.max_age_ms: raise ValueError('stale quote')
+                    if q.timestamp<self.runtime.sim.last.get(i,-1): raise ValueError('regressed book timestamp')
                     quotes[i]=q
                     # Repeated ticker timestamps must not permit fresh entries indefinitely.
-                    if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,size)
+                    if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,D(0),book=book)
                 except Exception as exc: fail(exc)
         if not self.runtime.risk.halted and not self.runtime.sim.halted:
             try:
@@ -87,10 +101,11 @@ class PaperCycle:
                     with ThreadPoolExecutor(max_workers=min(8,len(stale))) as pool:
                         pending={pool.submit(fetch,i):i for i in stale}
                         for future in as_completed(pending):
-                            i=pending[future]; q,size=future.result()
+                            i=pending[future]; q,book=future.result()
                             if not 0<=self.clock()-q.timestamp<=self.runtime.risk.limits.max_age_ms: raise ValueError('stale refreshed quote')
+                            if q.timestamp<self.runtime.sim.last.get(i,-1): raise ValueError('regressed book timestamp')
                             quotes[i]=q
-                            if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,size)
+                            if q.timestamp>self.runtime.sim.last.get(i,-1): self.runtime.tick(i,q.timestamp,q.bid,q.ask,D(0),book=book)
                 now=self.clock()
                 if any(not 0<=now-q.timestamp<=self.runtime.risk.limits.max_age_ms for q in quotes.values()): raise ValueError('stale quote')
                 # A bar boundary may have elapsed during collection; retry next cycle.
