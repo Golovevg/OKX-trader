@@ -48,6 +48,21 @@ class ShellTests(unittest.TestCase):
             bridge.assert_called_once_with("pause")
             self.assertEqual(client.post("/api/paper/control/live",headers=headers).status_code,422)
 
+    def test_engine_modes_are_isolated(self):
+        from unittest.mock import patch
+        with patch("backend.paper_bridge") as bridge:
+            for mode in ("demo","live"):
+                result=self.client.get(f"/api/engine/{mode}/control")
+                self.assertEqual(result.status_code,200)
+                self.assertEqual(result.json()["mode"],mode)
+                self.assertFalse(result.json()["available"])
+                self.assertIsNone(result.json()["paused"])
+                for action in ("start","pause","emergency","apply"):
+                    self.assertEqual(self.client.post(f"/api/engine/{mode}/control/{action}").status_code,409)
+            bridge.assert_not_called()
+            bridge.return_value={"mode":"offline_paper","paused":True,"halted":False,"live_trading":False}
+            self.assertTrue(self.client.get("/api/engine/paper/control").json()["available"])
+
     def test_no_trade_route(self):
         self.assertEqual(self.client.post("/api/trade").status_code, 404)
 
