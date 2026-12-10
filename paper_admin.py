@@ -48,6 +48,10 @@ class Admin(Dashboard):
                 self.flush(); self.archive.record('health',{'mode':'offline_paper'}); self.db_ok=True
             except Exception:
                 self.db_ok=False; self.gate.paused=True
+                self.runtime.risk.halted=True
+                for m in self.runtime.meta.values(): self.runtime.sim.cancel(m['entry'])
+                self.runtime.persist()
+                self.report=None; self.publish_control_observation()
         super().step()
         with self.lock:
             try:
