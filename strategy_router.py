@@ -30,6 +30,8 @@ class Quote:
     leverage: D
 
 class Scanner:
+    # Bound the replay cache until a persistent incremental kernel is qualified.
+    MAX_HISTORY_ROWS = 10000
     def __init__(self, runtime, rules):
         self.runtime = runtime
         self.rules = tuple(rules)
@@ -73,6 +75,8 @@ class Scanner:
                 closed=[x for _,x in sorted(incoming.items())]
             if any(int(b[0])-int(a[0]) != r.interval_ms for a,b in zip(closed,closed[1:])):
                 raise ValueError('history continuity lost')
+            if len(closed)>self.MAX_HISTORY_ROWS:
+                raise ValueError('strategy history capacity exceeded; reconciliation required')
             self.history_cache[stream]=closed
             if len(closed)<self.minimum[(r.instrument,r.strategy,r.interval_ms)]:continue
             s = signals(closed,r.strategy,**r.parameters)[-1]
