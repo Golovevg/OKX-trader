@@ -15,7 +15,7 @@ export function TradingSettings(){
  async function apply(){
   if(!draft||!window.confirm('Применить сохранённую ревизию '+draft.revision+' к остановленным входам Paper?'))return;
   setBusy(true);setApplied(null);
-  try{const r=await fetch('/api/paper/control/apply',{method:'POST',headers:{'X-Paper-Control':'1'},signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();const v=await r.json();if(v.applied_revision!==draft.revision)throw Error();setApplied(v.applied_revision);setMessage('Движок подтвердил применение ревизии '+v.applied_revision);}catch{setMessage('Применение не подтверждено. Проверьте состояние движка.');}finally{setBusy(false);}
+  try{const r=await fetch('/api/engine/'+draft.mode+'/control/apply',{method:'POST',headers:{'X-Paper-Control':'1','X-Config-Revision':String(draft.revision)},signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();const v=await r.json();if(v.applied_revision!==draft.revision)throw Error();setApplied(v.applied_revision);setMessage('Движок подтвердил применение ревизии '+v.applied_revision);}catch{setMessage('Применение не подтверждено. Проверьте состояние движка.');}finally{setBusy(false);}
  }
  async function load(){setBusy(true);try{const r=await fetch("/api/trading/config",{cache:"no-store"});if(!r.ok)throw Error();const v:Result=await r.json();setDraft(v.draft);setSaved(v);setDirty(false);setMessage("");}catch{setMessage("Не удалось загрузить настройки.");}finally{setBusy(false);}}
  useEffect(()=>{void load();},[]);
