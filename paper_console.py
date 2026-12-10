@@ -59,7 +59,7 @@ class Console:
             self.config,capital,limits,specs,rules=load_config(saved['config'])
             self.applied_revision=saved['revision'] or None
         if self.config.get('specifications_verified') is not True: raise ValueError('verify contract specifications before running')
-        self.gate=Gate(); self.runtime=MultiRuntime(p/'state.json',self.gate,capital,self.config['max_positions']); self.runtime.risk.limits=limits
+        self.gate=Gate(); self.runtime=MultiRuntime(p/'state.json',self.gate,capital,self.config['max_positions'],limits=limits)
         self.cycle=PaperCycle(self.runtime,rules,specs,p/'report.json'); self.lock=self.cycle.lock; self.report=None; self.error=None; self.token=secrets.token_urlsafe(32)
         self.worker_thread=None; self.stop_requested=threading.Event(); self.clean_stop_requested=False
         self.bridge_token=os.getenv('OKX_PAPER_BRIDGE_TOKEN')
