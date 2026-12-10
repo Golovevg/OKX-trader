@@ -13,13 +13,14 @@ export function TradingTerminal(){
  const [mode,setMode]=useState<'paper'|'demo'|'live'>('paper');
  const [control,setControl]=useState<{paused:boolean|null;halted:boolean|null;available:boolean;flat?:boolean;worker_alive?:boolean;shutdown_requested?:boolean;launch_supported?:boolean}|null>(null);
  const generation=useRef(0);
+ const commandPending=useRef(false);
  const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState('');
  async function command(action:string){
   if(!window.confirm('Paper: '+action+'? Реальные сделки не выполняются.'))return;
   if(mode!=='paper')return;
-  generation.current++;setBusy(true);setControl(null);
-  try{const r=await fetch('/api/engine/'+mode+'/control/'+action,{method:'POST',headers:{'X-Paper-Control':'1'},signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();const result=await r.json();setControl(action==='launch'?null:{...result,available:true});setMessage(action==='launch'?'Запуск запрошен. Ожидается подтверждение управляющего API.':action==='shutdown'?'Запрос завершения принят; остановка процесса ещё не подтверждена.':'Команда подтверждена движком');}catch{setMessage('Результат не подтверждён. Проверьте состояние перед повтором.');}finally{setBusy(false);}
+  commandPending.current=true;generation.current++;setBusy(true);setControl(null);
+  try{const r=await fetch('/api/engine/'+mode+'/control/'+action,{method:'POST',headers:{'X-Paper-Control':'1'},signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();const result=await r.json();setControl(action==='launch'?null:{...result,available:true});setMessage(action==='launch'?'Запуск запрошен. Ожидается подтверждение управляющего API.':action==='shutdown'?'Запрос завершения принят; остановка процесса ещё не подтверждена.':'Команда подтверждена движком');}catch{setMessage('Результат не подтверждён. Проверьте состояние перед повтором.');}finally{generation.current++;commandPending.current=false;setBusy(false);}
  }
  useEffect(()=>{
   let stopped=false;let timer:ReturnType<typeof setTimeout>;let c:AbortController;
@@ -28,8 +29,8 @@ export function TradingTerminal(){
    c=new AbortController();const timeout=setTimeout(()=>c.abort(),5000);
    try{if(mode==='paper'){const r=await fetch("/api/terminal",{signal:c.signal,cache:"no-store"});if(!r.ok)throw Error("api");const v:Snapshot=await r.json();if(!stopped){setS(v);setFailed(false);}}
    else if(!stopped){setS(null);setFailed(false);}
-   try{const r=await fetch('/api/engine/'+mode+'/control',{cache:'no-store',signal:c.signal});const value=r.ok?await r.json():null;if(!stopped&&epoch===generation.current)setControl(value);}catch{if(!stopped&&epoch===generation.current)setControl(null);}}
-   catch{if(!stopped){setS(null);setFailed(true);setControl(null);}}
+   try{const r=await fetch('/api/engine/'+mode+'/control',{cache:'no-store',signal:c.signal});const value=r.ok?await r.json():null;if(!stopped&&!commandPending.current&&epoch===generation.current)setControl(value);}catch{if(!stopped&&!commandPending.current&&epoch===generation.current)setControl(null);}}
+   catch{if(!stopped){setS(null);setFailed(true);if(!commandPending.current&&epoch===generation.current)setControl(null);}}
    finally{clearTimeout(timeout);if(!stopped)timer=setTimeout(poll,10000);}
   }
   void poll();return()=>{stopped=true;clearTimeout(timer);c?.abort();};
@@ -56,8 +57,8 @@ export function TradingTerminal(){
   <h2>Счёт (USDT)</h2>{s?.account?<dl>{Object.entries(s.account).map(([k,v])=><div className="param" key={k}><dt>{labels[k]??k}</dt><dd>{v}</dd></div>)}</dl>:<p>Нет данных</p>}
   <h2>История капитала</h2>{chart?<><svg viewBox="0 0 600 140" role="img" aria-label="История капитала paper-счёта"><polyline fill="none" stroke="#60a5fa" strokeWidth="2" points={values.map((v,i)=>[i*600/(values.length-1),130-(v-lo)/(hi-lo||1)*120].join(",")).join(" ")}/></svg><p>{lo.toFixed(2)} – {hi.toFixed(2)} USDT · {values.length} наблюдений</p></>:<p>Недостаточно наблюдений</p>}
   <h2>Позиции из отчёта</h2>{s?.positions?<div className="table-scroll"><table><thead><tr><th>Инструмент</th><th>Количество (базовый актив)</th></tr></thead><tbody>{s.positions.map(p=><tr key={p.instrument}><td>{p.instrument}</td><td>{p.quantity}</td></tr>)}</tbody></table>{!s.positions.length&&<p>В отчёте нет открытых позиций</p>}</div>:<p>Неизвестно</p>}
-  <h2>Исполнения из контрольной точки</h2><p>Контрольная точка: {s?.checkpoint_state==="checksum_ok"?"Контрольная сумма верна":s?.checkpoint_state==="invalid"?"Повреждена":"Недоступна"}. Снимок независим от отчёта.</p>
-  {s?.fills?<div className="table-scroll"><table><thead><tr>{["Время","Инструмент","Сторона","Количество","Цена","Комиссия"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{[...s.fills].reverse().map(f=><tr key={f.order_id+":"+f.timestamp_ms}><td>{new Date(f.timestamp_ms).toLocaleString("ru-RU")}</td><td>{f.instrument}</td><td>{f.side===1?"Покупка":"Продажа"}</td><td>{f.quantity}</td><td>{f.price}</td><td>{f.fee}</td></tr>)}</tbody></table>{!s.fills.length&&<p>Нет исполнений в контрольной точке</p>}</div>:<p>Неизвестно</p>}
+  <h2>Последние исполнения</h2><p>Контрольная точка: {s?.checkpoint_state==="checksum_ok"?"Контрольная сумма верна":s?.checkpoint_state==="invalid"?"Повреждена":"Недоступна"}. Исполнения из согласованного отчёта либо из контрольной точки при отсутствии отчёта.</p>
+  {s?.fills?<div className="table-scroll"><table><thead><tr>{["Время","Инструмент","Сторона","Количество","Цена","Комиссия"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{[...s.fills].reverse().map(f=><tr key={f.order_id+":"+f.timestamp_ms}><td>{new Date(f.timestamp_ms).toLocaleString("ru-RU")}</td><td>{f.instrument}</td><td>{f.side===1?"Покупка":"Продажа"}</td><td>{f.quantity}</td><td>{f.price}</td><td>{f.fee}</td></tr>)}</tbody></table>{!s.fills.length&&<p>Нет исполнений в доступном снимке</p>}</div>:<p>Неизвестно</p>}
   <h2>Журнал решений сканера</h2>{s?.audit?<div className="table-scroll"><table><thead><tr><th>Идентификатор</th><th>Причина</th></tr></thead><tbody>{[...s.audit].reverse().map((a,i)=><tr key={i}><td>{a.order_id}</td><td>{a.reason}</td></tr>)}</tbody></table>{!s.audit.length&&<p>Нет записей в отчёте</p>}</div>:<p>Неизвестно</p>}
   <p>Исполнение Demo и Live не подключено. Управление только существующим локальным paper-процессом. Запуск процесса требует предварительной настройки локального размещения оператором.</p>
  </section>;
