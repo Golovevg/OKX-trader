@@ -42,3 +42,19 @@ class MonitorTests(unittest.TestCase):
     def test_incomplete_export(self):
         Path(str(self.stem)+".quality.json").write_text(json.dumps(dict(instrument="BTC-USDT-SWAP",bar="5m",start=START,end=END,rows=EXPECTED,expected=EXPECTED,missing=0,complete=True)))
         self.assertEqual(history(self.root)["reported_complete"],0)
+
+    def test_queue_database_unavailable(self):
+        from unittest.mock import patch
+        from operational_reports import queue_report
+        with patch('operational_reports.db',side_effect=sqlite3.OperationalError('unavailable')):
+            self.assertEqual(queue_report()['state'],'unavailable')
+    def test_future_heartbeat_invalid(self):
+        from unittest.mock import patch
+        from operational_reports import queue_report
+        import os,time
+        path=self.root/'.heartbeat'; path.touch()
+        t=time.time()+3600; os.utime(path,(t,t))
+        with patch.dict(os.environ,{'OKX_UI_DB':str(self.root/'ui.sqlite'),'OKX_RESEARCH_RESULTS':str(self.root)}):
+            result=queue_report()
+        self.assertEqual(result['state'],'invalid')
+        self.assertIsNone(result['heartbeat_age_seconds'])
