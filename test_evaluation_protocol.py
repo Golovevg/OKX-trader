@@ -22,3 +22,15 @@ class ProtocolTests(unittest.TestCase):
             r=evaluate({"BTC-USDT":h},{("5m","momentum"):{}},start=200*300000,end=220*300000,warmup=200,initial=D(100),limits=Limits(),scenario=scenario)
             self.assertEqual(r["final"],D(100))
             self.assertEqual(len(r["equity"]),20)
+
+    def test_fixed_candidate_qualification(self):
+        from evaluation_protocol import qualify_fixed
+        result={"trades":[{"net":D(2)}]*100+[{"net":D(-1)}]*100,
+                "sharpe":1.2,"max_dd":D(".1"),"final":D(200),"halted":False}
+        self.assertTrue(qualify_fixed(result,D(100),Limits())["fixed_candidate_qualified"])
+        for changes in ({"trades":result["trades"][:-1]},{"sharpe":.9},{"sharpe":float("nan")},
+                        {"max_dd":D(".16")},{"halted":True},{"final":D(100)},
+                        {"trades":[{"net":D(1)}]*100+[{"net":D(-1)}]*100},
+                        {"trades":[{"net":D(1)}]*200}):
+            with self.subTest(changes=changes):
+                self.assertFalse(qualify_fixed({**result,**changes},D(100),Limits())["fixed_candidate_qualified"])
