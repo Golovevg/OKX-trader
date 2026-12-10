@@ -28,7 +28,7 @@ class ShellTests(unittest.TestCase):
         with TemporaryDirectory() as root, patch.dict("os.environ",{"OKX_PAPER_READ_DIR":root}):
             path=Path(root)/"report.json"
             report={"mode":"offline_paper","timestamp":int(time.time()*1000),"halted":False,"error":None,"account":{"equity":"100"},"positions":{},"audit":[]}
-            for changes,expected in [({}, "recent_report"),({"paused":True},"paused"),({"paused":"true"},"invalid"),({"halted":True},"halted"),({"error":"failure"},"error_reported"),({"timestamp":0},"stale"),({"timestamp":int(time.time()*1000)+100000},"invalid")]:
+            for changes,expected in [({}, "unverified_report"),({"paused":True},"unverified_report"),({"paused":"true"},"invalid"),({"halted":True},"halted"),({"error":"failure"},"error_reported"),({"timestamp":0},"stale"),({"timestamp":int(time.time()*1000)+100000},"invalid")]:
                 with self.subTest(expected=expected):
                     path.write_text(json.dumps({**report,**changes}))
                     r=self.client.get("/api/status").json()
