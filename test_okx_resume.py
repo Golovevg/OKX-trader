@@ -17,6 +17,13 @@ class ResumeTests(unittest.TestCase):
             self.assertEqual(p['after'],'600000');return [row(300000),row(0)]
         rows,r=self.run_download(second);self.assertTrue(r['complete']);self.assertEqual(len(rows),3)
         self.assertTrue(self.run_download(lambda *_: self.fail('unexpected request'))[1]['complete'])
+    def test_fractional_timestamp_preserves_checkpoint(self):
+        r=row(600000);r[0]=600000.5
+        with self.assertRaises(ValueError):self.run_download(lambda *_:[r])
+        def good(path,params):
+            self.assertEqual(params['after'],'900000')
+            return [row(600000),row(300000),row(0)]
+        self.assertTrue(self.run_download(good)[1]['complete'])
     def test_identity(self):
         with self.assertRaises(RuntimeError): self.run_download(lambda *_:[])
         with self.assertRaises(ValueError): self.run_download(lambda *_:[], 'ETH-USDT-SWAP')

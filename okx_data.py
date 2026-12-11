@@ -30,17 +30,26 @@ def public_get(path, params, base=BASE):
             if i==3: raise
         if i<3: time.sleep(delay)
     raise RuntimeError('API retry limit exceeded')
+def epoch_ms(value):
+    """Accept integer milliseconds or ASCII decimal strings; never truncate."""
+    if type(value) is not int and not (isinstance(value,str) and value.isascii() and value.isdecimal()):
+        raise ValueError('invalid millisecond timestamp')
+    t=int(value)
+    if not 0<=t<=2**63-1:raise ValueError('timestamp out of bounds')
+    return t
+
 def collect(inst,bar,start,end,get=public_get):
     if bar not in BARS or start>=end: raise ValueError('invalid range or bar')
     cursor=end; found={}
     while cursor>start:
         page=get('/api/v5/market/history-candles',{'instId':inst,'bar':bar,'after':str(cursor),'limit':'100'})
         if not page: break
-        oldest=min(int(r[0]) for r in page)
+        if any(len(r)!=9 for r in page):raise ValueError('unexpected candle schema')
+        oldest=min(epoch_ms(r[0]) for r in page)
         if oldest>=cursor: raise RuntimeError('pagination stalled')
         for r in page:
             if len(r)!=9: raise ValueError('unexpected candle schema')
-            ts=int(r[0])
+            ts=epoch_ms(r[0])
             if start<=ts<end and r[8]=='1':
                 if ts in found and found[ts]!=r: raise ValueError('conflicting duplicate')
                 found[ts]=r
@@ -50,14 +59,19 @@ def validate(rows,bar,start,end):
     step=BARS[bar]; ts=[]
     for r in rows:
         if len(r)!=9:raise ValueError("invalid candle schema")
-        t=int(r[0]); o,h,l,c=map(Decimal,r[1:5]); volumes=list(map(Decimal,r[5:8]))
+        t=epoch_ms(r[0]); o,h,l,c=map(Decimal,r[1:5]); volumes=list(map(Decimal,r[5:8]))
         if not all(v.is_finite() for v in (o,h,l,c,*volumes)):raise ValueError("nonfinite candle")
         if not (start<=t<end and t%step==0 and r[8]=='1' and 0<l<=min(o,c)<=max(o,c)<=h and all(v>=0 for v in volumes)): raise ValueError(f'invalid candle {t}')
         ts.append(t)
     if ts!=sorted(set(ts)): raise ValueError('unordered or duplicate timestamps')
     expected=max(0,(end-1)//step-(start+step-1)//step+1)
     return {'rows':len(ts),'expected':expected,'missing':expected-len(ts),'first':ts[0] if ts else None,'last':ts[-1] if ts else None,'complete':len(ts)==expected}
-def ms(s): return int(datetime.fromisoformat(s).replace(tzinfo=timezone.utc).timestamp()*1000)
+def ms(s):
+    dt=datetime.fromisoformat(s.replace('Z','+00:00'))
+    if dt.tzinfo is None:dt=dt.replace(tzinfo=timezone.utc)
+    delta=dt-datetime(1970,1,1,tzinfo=timezone.utc)
+    if delta.microseconds%1000:raise ValueError('sub-millisecond date')
+    return epoch_ms((delta.days*86400+delta.seconds)*1000+delta.microseconds//1000)
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--instrument',required=True); p.add_argument('--bar',choices=BARS,required=True); p.add_argument('--start',required=True);p.add_argument('--end',required=True);p.add_argument('--out',required=True);p.add_argument('--base',default=BASE); a=p.parse_args()
     start,end=ms(a.start),ms(a.end); out=Path(a.out); out.parent.mkdir(parents=True,exist_ok=True)
