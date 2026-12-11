@@ -143,6 +143,34 @@ def audit(source):
                 target.write_text(original)
     return dict(revision=revision, results=rows)
 
+BYPASS_UNAVAILABLE = frozenset({
+    "holdout_boundary", "fixed_min_trades", "fixed_residual_position", "sharpe_grid",
+    "runtime_shutdown_type", "runtime_stale_tick", "runtime_history_count",
+    "router_revised_candle", "router_history_gap", "backtest_volume_bound",
+    "portfolio_volume_bound", "research_result_seal", "research_holdout_retry",
+    "ui_control_origin",
+})
+
+def gate_failures(report):
+    expected={m[0] for m in MUTATIONS}
+    failures=[]
+    if not {"main","g1"} <= report.keys() or set(report)-{"main","g1","bypass"}:
+        failures.append("invalid branch inventory")
+    for name,data in report.items():
+        rows=data["results"]
+        if len(rows)!=len(expected) or {r["id"] for r in rows}!=expected:
+            failures.append(name+": invalid mutation inventory")
+        for r in rows:
+            status=r["status"]
+            if name=="main":
+                ok=status in ("killed","survived","anchor_unavailable")
+            elif name=="bypass" and r["id"] in BYPASS_UNAVAILABLE:
+                ok=status in ("anchor_unavailable","killed")
+            else:
+                ok=status=="killed"
+            if not ok: failures.append(name+":"+r["id"]+":"+status)
+    return failures
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--main", type=Path, required=True)
@@ -154,13 +182,12 @@ def main():
     if args.bypass is not None:
         sources.insert(1,("bypass",args.bypass))
     report = {name:audit(root) for name,root in sources}
+    failures=gate_failures(report)
     args.output.write_text(json.dumps(report,indent=2))
+    print("gate_failures", failures)
     for name,data in report.items():
         print(name,data["revision"],[(r["id"],r["status"]) for r in data["results"]])
-    # Pilot is diagnostic: survivors and noncomparable anchors are published.
-    # Infrastructure/control failures are never accepted.
-    return int(any(r["status"] in ("error","timeout","baseline_failed")
-                   for data in report.values() for r in data["results"]))
+    return int(bool(gate_failures(report)))
 
 if __name__ == "__main__":
     sys.exit(main())
