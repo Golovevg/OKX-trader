@@ -99,7 +99,7 @@ def simulate_portfolio(series, bar, *, initial=D('100'), limits=Limits(), prior_
             if len(seq) != len(ts):
                 raise ValueError('unaligned signals')
             for t,s in zip(ts,seq):
-                if s.ts != t or s.target not in (-1,0,1) or (s.target and (s.stop_distance is None or dec(s.stop_distance)<=0)):
+                if type(s.ts) is not int or type(s.target) is not int or s.ts != t or s.target not in (-1,0,1) or (s.target and (s.stop_distance is None or dec(s.stop_distance)<=0)):
                     raise ValueError('invalid signal')
         targets[name] = [consensus([seq[i] for seq in item.signals.values()]) for i in range(len(ts))]
         prices[name] = [tuple(dec(x) for x in r[1:5]) for r in item.rows]
