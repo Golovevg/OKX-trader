@@ -41,3 +41,23 @@ class AnalysisTests(unittest.TestCase):
             with self.subTest(initial=value):
                 bad={**payload,"result":{**payload["result"],"initial":value}}
                 with self.assertRaises(ValueError):daily(bad)
+
+    def test_invalid_persisted_metrics_cannot_rank_or_hide_valid_results(self):
+        from unittest.mock import patch
+        from result_analysis import comparison
+        summary=dict(comparison_scope="scope",trade_count=200,halted=False,
+                     return_pct="10",max_dd=".05",drawdown_limit=".15",
+                     sharpe=1.5,profit_factor="2",profit_factor_state="finite")
+        def job(ident,s):
+            return dict(id=ident,experiment_id="e",instruments=["BTC-USDT"],
+                        risk_pct=".5",status="completed",summary=s)
+        cases=[("return_pct","Infinity"),("return_pct","NaN"),("max_dd","-.01"),
+               ("drawdown_limit","Infinity"),("profit_factor","Infinity"),
+               ("trade_count",200.5),("trade_count",True),("halted",0),
+               ("sharpe",float("inf")),("sharpe",float("nan")),("sharpe","2")]
+        for field,value in cases:
+            with self.subTest(field=field,value=value):
+                with patch("result_analysis.jobs",return_value=[job("bad",{**summary,field:value}),job("valid",summary)]):
+                    rows=comparison()["groups"][0]["rows"]
+                    self.assertEqual([r["id"] for r in rows],["valid"])
+                    self.assertEqual(rows[0]["rank"],1)
