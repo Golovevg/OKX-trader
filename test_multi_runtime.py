@@ -44,6 +44,23 @@ class MultiTests(unittest.TestCase):
         self.assertTrue(self.r.sim.halted)
         self.assertEqual(self.r.ledger.positions['BTC'].quantity,D(1))
 
+    def test_invalid_depth_trigger_does_not_create_exit(self):
+        for bids,asks in (
+            ([(D(80),D(1)),(D(81),D(1))],[(D(81),D(1))]),
+            ([(D(80),D(1))],[(D(81),D(1)),(D(81),D(2))]),
+            ([(D(79),D(1))],[(D(81),D(1))]),
+        ):
+            with self.subTest(bids=bids,asks=asks), TemporaryDirectory() as tmp:
+                r=MultiRuntime(Path(tmp)/'state',Store(),D(10000))
+                self.assertTrue(r.submit(self.req('BTC'),D(120),0).accepted)
+                r.tick('BTC',1,D(99),D(100),D(1))
+                with self.assertRaises(ValueError):
+                    r.tick('BTC',2,D(80),D(81),D(1),book=(bids,asks))
+                self.assertIsNone(r.meta['BTC']['exit'])
+                self.assertNotIn('exit:BTC',r.sim.orders)
+                self.assertTrue(r.risk.halted)
+                self.assertEqual(r.ledger.positions['BTC'].quantity,D(1))
+
     def test_limit(self):
         self.r.max_positions=1; self.assertTrue(self.r.submit(self.req('BTC'),D(120),0).accepted); self.assertFalse(self.r.submit(self.req('ETH'),D(120),0).accepted)
 
