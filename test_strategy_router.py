@@ -127,6 +127,33 @@ class RouterTests(unittest.TestCase):
             with self.assertRaises((ValueError,KeyError)):
                 Scanner(self.rt,[rule],checkpoint=path)
 
+    def test_checkpoint_rejects_noncanonical_signal_even_with_valid_checksum(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import json
+        from recovery import checksummed
+        with TemporaryDirectory() as temp:
+            path=Path(temp)/'state'
+            rules=[Rule('BTC','momentum',1000)]
+            rows=[list(x) for x in self.rows]
+            for i,row in enumerate(rows[:-1]):
+                price=100+i
+                row[1:5]=[price,price+1,price-1,price]
+            s=Scanner(self.rt,rules,checkpoint=path)
+            s.scan({('BTC',1000):rows},{'BTC':self.q},1000)
+            original=path.read_bytes()
+            self.assertEqual(s.states[('BTC','momentum',1000)].last.target,1)
+            for field,value in (('version',True),('target',True),('target',1.0),('ts',0.0),('pos',True),('stop_distance',0)):
+                with self.subTest(field=field,value=value):
+                    payload=json.loads(original)['payload']
+                    state=payload['streams'][0]['state']
+                    if field=='version':payload[field]=value
+                    elif field=='pos':state[field]=value
+                    else:state['last'][field]=value
+                    path.write_bytes(checksummed(payload,'payload')[0])
+                    with self.assertRaises(ValueError):
+                        Scanner(self.rt,rules,checkpoint=path)
+
     def test_checkpoint_prevents_replay_after_uncertain_submission(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
