@@ -27,6 +27,11 @@ class Tests(unittest.TestCase):
  def test_invalid(self):
   r=row(0);r[2]='8'
   with self.assertRaises(ValueError):validate([r],'5m',0,S)
+ @patch('okx_data.time.sleep')
+ def test_mixed_cursor_page_rejected(self,_):
+  pages=iter([[row(3*S),row(2*S)],[row(2*S),row(S),row(0)]])
+  with self.assertRaisesRegex(ValueError,'outside requested cursor'):
+   collect('BTC-USDT','5m',0,4*S,lambda *_:next(pages))
  def test_stalled(self):
   with self.assertRaises(RuntimeError):collect('BTC-USDT','5m',0,S,lambda *_:[row(S)])
 class PublicHttpTests(unittest.TestCase):
