@@ -17,6 +17,13 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -v
       - run: bash -n setup_macos.sh
+  engine-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f Dockerfile -t okx-engine:test .
+      - run: docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges okx-engine:test /app/research_cli.py --help
   ui:
     runs-on: ubuntu-latest
     steps:
