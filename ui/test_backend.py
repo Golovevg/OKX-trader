@@ -205,5 +205,23 @@ class ShellTests(unittest.TestCase):
             self.assertEqual(o["process_state"],"bridge_unconfirmed")
             self.assertFalse(o["liveness_verified"])
 
+    def test_control_origin_independent_of_other_valid_headers(self):
+        from unittest.mock import patch
+        headers={'X-Paper-Control':'1','Sec-Fetch-Site':'same-origin'}
+        with patch('backend.paper_bridge') as bridge,patch('backend.launch_paper') as launch:
+            bridge.return_value={'mode':'offline_paper','paused':True,'halted':False,'live_trading':False}
+            launch.return_value={'mode':'offline_paper'}
+            for origin in (None,'null','http://127.0.0.1:8081','https://127.0.0.1:8080','http://localhost:8080'):
+                h=dict(headers)
+                if origin is not None:h['Origin']=origin
+                for action in ('start','pause','emergency','launch'):
+                    with self.subTest(origin=origin,action=action):
+                        self.assertEqual(self.client.post('/api/engine/paper/control/'+action,headers=h).status_code,403)
+            bridge.assert_not_called()
+            launch.assert_not_called()
+            self.assertEqual(self.client.post('/api/engine/paper/control/pause',headers={**headers,'Origin':'http://127.0.0.1:8080'}).status_code,200)
+            bridge.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
