@@ -47,6 +47,14 @@ MUTATIONS = [
     ("order_exchange_identity", "order_lifecycle.py", "if old[1] and oid!=old[1]:", "if False:", "test_order_lifecycle"),
     ("recovery_unhalted", "recovery.py", "    sim.halt()\n    return sim", "    return sim", "test_recovery"),
     ("recovery_totals", "recovery.py", "if any(totals[k]!=o.filled for k,o in sim.orders.items()):", "if False:", "test_recovery"),
+    ("ledger_duplicate_fill", "position_ledger.py", "key in self.seen or fill.order_id!=order.id", "False or fill.order_id!=order.id", "test_position_ledger"),
+    ("ledger_reversal", "position_ledger.py", "if abs(delta)>abs(p.quantity):", "if False:", "test_position_ledger"),
+    ("funding_conflicting_rate", "funding_reconcile.py", "if any(D(old['inputs'][k]) != D(event['inputs'][k]) for k in ('mark','rate')) or D(old['amount']) != D(event['amount']):", "if False:", "test_funding_reconcile"),
+    ("risk_leverage_cap", "risk_engine.py", "1<=r.leverage<=l.leverage", "1<=r.leverage", "test_risk_engine"),
+    ("risk_stop_direction", "risk_engine.py", "r.side*(r.price-r.stop)>0", "r.side*(r.price-r.stop)!=0", "test_risk_engine"),
+    ("order_observation_instrument", "order_lifecycle.py", "or record[\"instId\"]!=p[\"instId\"]", "or False", "test_order_lifecycle"),
+    ("protection_crossed_stop", "okx_protection.py", "if p.quantity*(p.mark-p.stop)<=0:", "if False:", "test_okx_ws_protection"),
+    ("protection_multiple_stops", "okx_protection.py", "if len(candidates)!=1:", "if not candidates:", "test_okx_ws_protection"),
 ]
 
 # Equivalent source anchors for the unchanged historical implementation.
