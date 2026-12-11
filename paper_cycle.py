@@ -6,7 +6,7 @@ from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from time import time, sleep
 from threading import RLock, Lock
-from okx_data import public_get, BARS, validate
+from okx_data import public_get, BARS, validate, epoch_ms
 from strategy_router import Scanner
 from recovery import atomic_write, canonical
 from runtime_history import preview
@@ -30,7 +30,7 @@ class PaperCycle:
         def add(page):
             for r in page:
                 if len(r)!=9: raise ValueError('invalid candle schema')
-                t=int(r[0])
+                t=epoch_ms(r[0])
                 if r[8]=='1' and t+interval<=end:
                     if t in found and found[t]!=r: raise ValueError('conflicting candle')
                     found[t]=r
@@ -40,7 +40,7 @@ class PaperCycle:
         while len(found)<required:
             cursor=min(found)
             page=self.get('/api/v5/market/history-candles',dict(instId=instrument,bar=bar,after=str(cursor),limit='100'))
-            if not page or min(int(r[0]) for r in page)>=cursor: raise ValueError('insufficient strategy history')
+            if not page or min(epoch_ms(r[0]) for r in page)>=cursor: raise ValueError('insufficient strategy history')
             before=len(found)
             add(page)
             if len(found)==before: raise ValueError('history pagination stalled')
@@ -97,7 +97,7 @@ class PaperCycle:
                     raise ValueError('unordered book')
                 return tuple(out)
             bids,asks=levels(r['bids'],-1),levels(r['asks'],1)
-            q=replace(spec,timestamp=int(r['ts']),bid=bids[0][0],ask=asks[0][0])
+            q=replace(spec,timestamp=epoch_ms(r['ts']),bid=bids[0][0],ask=asks[0][0])
             if q.bid>=q.ask: raise ValueError('crossed or locked book')
             return q,(bids,asks)
         with ThreadPoolExecutor(max_workers=min(8,max(1,len(specs)))) as pool:

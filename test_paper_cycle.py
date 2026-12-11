@@ -23,7 +23,8 @@ class CycleTests(unittest.TestCase):
         self.assertTrue(self.c.step()['halted']); self.assertFalse(self.rt.sim.last)
 
     def test_history_paginates_beyond_300(self):
-        self.now=401*300000
+        # Three pages may return 500 bars: keep synthetic exchange timestamps nonnegative.
+        self.now=501*300000
         calls=[]
         def get(path,params):
             calls.append((path,params))
@@ -76,6 +77,11 @@ class CycleTests(unittest.TestCase):
         with patch.object(self.rt,'tick',wraps=self.rt.tick) as tick:
             self.assertIsNone(self.c.step()['error'])
             self.assertEqual(tick.call_args.kwargs['book'],(((D(99),D('.2')),(D(98),D('.3'))),((D(100),D('.4')),(D(101),D('.5')))))
+    def test_fractional_book_timestamp_halts_without_tick(self):
+        self.c.get=lambda path,params:[dict(ts=self.now+0.5,bids=[['99','1','0','1']],asks=[['100','1','0','1']])]
+        self.assertTrue(self.c.step()['halted'])
+        self.assertFalse(self.rt.sim.last)
+
     def test_bad_book_halts_without_tick(self):
         self.c.get=lambda path,params:[dict(ts=str(self.now),bids=[['101','1','0','1']],asks=[['100','1','0','1']])]
         self.assertTrue(self.c.step()['halted'])
