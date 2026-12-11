@@ -5,7 +5,7 @@ from copy import deepcopy
 from dataclasses import replace
 from recovery import atomic_write, canonical
 from pathlib import Path
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from multi_runtime import MultiRuntime
@@ -17,11 +17,14 @@ from okx_data import BARS
 @contextmanager
 def exclusive_state(directory):
     p=Path(directory); p.mkdir(parents=True,exist_ok=True)
-    with (p/'.engine.lock').open('a') as lock:
-        try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError: raise RuntimeError('state directory already in use') from None
-        try: yield
-        finally: fcntl.flock(lock,fcntl.LOCK_UN)
+    # Acquire both names in a fixed order, including the legacy container lock.
+    # Closing all handles releases acquired locks even if the second fails.
+    with ExitStack() as stack:
+        for name in ('.engine.lock','.docker-paper.lock'):
+            lock=stack.enter_context((p/name).open('a'))
+            try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError: raise RuntimeError('state directory already in use') from None
+        yield
 
 class Gate:
     def __init__(self): self.paused=True
