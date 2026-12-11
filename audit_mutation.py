@@ -71,6 +71,8 @@ MUTATIONS = [
     ("research_result_seal", "ui/research_jobs.py", "if hashlib.sha256(raw).hexdigest()!=expected:", "if False:", "ui.test_research_jobs"),
     ("research_holdout_retry", "ui/research_jobs.py", "if sealed or json.loads(original.read_text()).get(\"evaluation\",{}).get(\"kind\")==\"holdout\":", "if False:", "ui.test_research_jobs"),
     ("ui_control_origin", "ui/backend.py", "or request.headers.get(\"origin\")!=\"http://\"+host", "or False", "ui.test_backend"),
+    ("router_atomic_poll", "strategy_router.py", "state=deepcopy(state)", "state=state", "test_strategy_router"),
+    ("runtime_cash_read_halt", "multi_runtime.py", "except sqlite3.Error:\n                self.risk.halted=True", "except sqlite3.Error:\n                self.risk.halted=False", "test_multi_runtime"),
 ]
 
 # Equivalent source anchors for the unchanged historical implementation.
