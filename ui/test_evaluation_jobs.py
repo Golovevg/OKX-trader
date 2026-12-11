@@ -39,7 +39,19 @@ class EvaluationQueueTests(unittest.TestCase):
         p["result"]["final"]="101"
         p["result"]["folds"][0]["selected"]=0
         p["result"]["folds"][0]["scores"]=[{"index":0,"eligible":True}]
-        path.write_text(json.dumps(p))
+        self.write_fixture_result(p)
+    def write_fixture_result(self,p):
+        # Deliberately fabricated, resealed synthetic source for protocol tests only.
+        import hashlib
+        from research_jobs import db
+        from contextlib import closing
+        path=job_dir()/self.source/"result.json"
+        raw=json.dumps(p).encode()
+        path.write_bytes(raw)
+        with closing(db()) as c,c:
+            summary=json.loads(c.execute("SELECT summary FROM research_jobs WHERE id=?",(self.source,)).fetchone()[0])
+            summary["result_sha256"]=hashlib.sha256(raw).hexdigest()
+            c.execute("UPDATE research_jobs SET summary=? WHERE id=?",(json.dumps(summary),self.source))
     def candles(self,name,start,end):
         with (self.root/name).open("w",newline="") as f:
             w=csv.writer(f);w.writerow(FIELDS)
@@ -53,15 +65,25 @@ class EvaluationQueueTests(unittest.TestCase):
             self.assertEqual(Decimal(j["summary"]["final"]),Decimal("100"))
             self.assertEqual(j["summary"]["mode"],kind+"_scenario")
             self.assertNotIn("comparison_scope",j["summary"])
+            self.assertFalse(j["summary"]["fixed_candidate_qualified"])
+            self.assertEqual(j["summary"]["fixed_candidate_trade_count"],0)
         with self.assertRaises(ValueError):enqueue_evaluation(self.source,"holdout","baseline")
     def test_changed_candidate_cannot_reuse_holdout(self):
         enqueue_evaluation(self.source,"holdout","baseline")
         path=job_dir()/self.source/"result.json"
         payload=json.loads(path.read_text())
         payload["result"]["final"]="102"
-        path.write_text(json.dumps(payload))
+        self.write_fixture_result(payload)
         with self.assertRaisesRegex(ValueError,"Overlapping holdout"):
             enqueue_evaluation(self.source,"holdout","baseline")
+    def test_changed_result_rejected_before_holdout_consumption(self):
+        path=job_dir()/self.source/"result.json"
+        original=path.read_bytes()
+        path.write_bytes(original+b" ")
+        with self.assertRaisesRegex(ValueError,"integrity mismatch"):
+            enqueue_evaluation(self.source,"holdout","baseline")
+        path.write_bytes(original)
+        self.assertEqual(enqueue_evaluation(self.source,"holdout","baseline")["status"],"queued")
     def test_wrong_endpoint_before_data(self):
         ident=enqueue_evaluation(self.source,"holdout","baseline")["id"]
         path=job_dir()/ident/"manifest.json";m=json.loads(path.read_text())

@@ -3,14 +3,11 @@ import argparse, json, os, time
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from okx_data import public_get, BASE
+from okx_data import public_get, BASE, epoch_ms, ms
 
 
 def timestamp(value):
-    dt = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return int(dt.timestamp()*1000)
+    return ms(value)
 
 
 def decimal(value, positive=False):
@@ -30,11 +27,11 @@ def funding(inst, start, end, get=public_get, pause=time.sleep):
         page = get('/api/v5/public/funding-rate-history', {'instId':inst, 'after':str(cursor), 'limit':'100'})
         if not page:
             break
-        oldest = min(int(r['fundingTime']) for r in page)
+        oldest = min(epoch_ms(r['fundingTime']) for r in page)
         if oldest >= cursor:
             raise ValueError('funding pagination stalled')
         for r in page:
-            t = int(r['fundingTime'])
+            t = epoch_ms(r['fundingTime'])
             if r['instId'] != inst or t <= 0 or t >= cursor:
                 raise ValueError('invalid funding identity or timestamp')
             if start <= t < end:

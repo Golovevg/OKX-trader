@@ -19,6 +19,35 @@ class DockerPaperTests(unittest.TestCase):
             with exclusive_state(d):
                 pass
 
+    def test_native_and_container_share_state_lock(self):
+        from paper_console import exclusive_state as native
+        with tempfile.TemporaryDirectory() as d:
+            for first,second in ((native,exclusive_state),(exclusive_state,native)):
+                with first(d):
+                    with self.assertRaises(RuntimeError):
+                        with second(d):
+                            self.fail("second writer acquired the state")
+                with second(d):
+                    pass
+
+    def test_legacy_container_lock_blocks_new_writers_without_leak(self):
+        import fcntl
+        from paper_console import exclusive_state as native
+        with tempfile.TemporaryDirectory() as d:
+            with (Path(d)/'.docker-paper.lock').open('a') as legacy:
+                fcntl.flock(legacy,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                for launcher in (native,exclusive_state):
+                    with self.assertRaises(RuntimeError):
+                        with launcher(d):
+                            self.fail("legacy writer still running")
+                    with (Path(d)/'.engine.lock').open('a') as probe:
+                        fcntl.flock(probe,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                        fcntl.flock(probe,fcntl.LOCK_UN)
+            with native(d):
+                with (Path(d)/'.docker-paper.lock').open('a') as legacy:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(legacy,fcntl.LOCK_EX|fcntl.LOCK_NB)
+
     def test_reject_unverified_config(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)

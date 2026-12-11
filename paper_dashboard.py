@@ -1,11 +1,12 @@
 """Local dashboard extension. No live trading or external web assets."""
-import argparse, html, json, threading, time
+import argparse, html, json
+from copy import deepcopy
 from pathlib import Path
 from decimal import Decimal as D
 from http.server import ThreadingHTTPServer
-from paper_console import Console, handler, load
-from paper_analytics import trade_stats, daily_sharpe
-from recovery import atomic_write, canonical
+from paper_console import Console, handler, exclusive_state
+from paper_analytics import TradeStats
+from equity_history import EquityHistory,HISTORY_RECENT,DAY_MS
 from okx_data import public_get
 
 def refresh_specs(config,get=public_get):
@@ -22,19 +23,39 @@ def refresh_specs(config,get=public_get):
             s[k]=str(d)
     c['specifications_verified']=True; return c
 
+def compact_history(samples):
+    """Retain the latest samples and the last observation of every older UTC day."""
+    recent=samples[-HISTORY_RECENT:]
+    older={}
+    for row in samples[:-HISTORY_RECENT]:
+        day=row[0]//DAY_MS
+        if day not in older or row[0]>older[day][0]: older[day]=row
+    return sorted(older.values(),key=lambda row:row[0])+recent
+
 class Dashboard(Console):
     def __init__(self,config,directory):
-        super().__init__(config,directory); self.history_path=Path(directory)/'equity_history.json'; self.history=json.loads(self.history_path.read_text()) if self.history_path.exists() else []
+        super().__init__(config,directory)
+        self.history_path=Path(directory)/'equity_history.json'
+        self.equity_history=EquityHistory(self.history_path)
+        self.history=self.equity_history.recent()
+        self._stats=TradeStats()
+        self._sharpe_key=None; self._sharpe=None
     def step(self):
+        super().step()
         with self.lock:
-            super().step()
             if self.report and not self.report['error'] and not self.error:
-                t=self.report['timestamp']; e=str(self.runtime.account()['equity']); peak=str(self.runtime.peak)
+                t=self.report['timestamp']; e=self.report['account']['equity']; peak=self.report['peak']
                 if not self.history or t>self.history[-1][0]:
-                    self.history.append([t,e,peak]); atomic_write(self.history_path,canonical(self.history))
+                    self.equity_history.append(t,e,peak)
+                    self.history=self.equity_history.recent()
     def snapshot(self):
         with self.lock:
-            s=super().snapshot(); s['analytics']=trade_stats(self.runtime); s['sharpe']=daily_sharpe([(t,e) for t,e,p in self.history]); s['history']=self.history[-500:]; return s
+            s=super().snapshot()
+            s['analytics']=self._stats.update(self.runtime)
+            key=self.history[-1][0]//DAY_MS if self.history else None
+            if key!=self._sharpe_key:
+                self._sharpe=self.equity_history.sharpe(); self._sharpe_key=key
+            s['sharpe']=self._sharpe; s['history']=deepcopy(self.history[-HISTORY_RECENT:]); return s
 
 def render(s,token):
     esc=lambda x:html.escape(str(x)); fmt=lambda x:'N/A' if x is None else esc(x)
@@ -49,6 +70,7 @@ def dashboard_handler(console):
     class Handler(handler(console)):
         def do_GET(self):
             if not self.valid_host(): return self.send(403,'Forbidden')
+            if self.path=='/bridge/status': return super().do_GET()
             if self.path!='/': return self.send(404,'Not found')
             self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"); self.end_headers(); self.wfile.write(render(console.snapshot(),console.token).encode())
     return Handler
@@ -59,5 +81,11 @@ def main():
         c=refresh_specs(json.loads(Path(a.config).read_text())); out=Path(a.refresh_specs_out)
         with out.open('x') as f: json.dump(c,f,indent=2)
         return
-    c=Dashboard(a.config,a.directory); server=ThreadingHTTPServer(('127.0.0.1',a.port),dashboard_handler(c)); threading.Thread(target=c.worker,daemon=True).start(); server.serve_forever()
+    with exclusive_state(a.directory):
+        c=Dashboard(a.config,a.directory)
+        with ThreadingHTTPServer(('127.0.0.1',a.port),dashboard_handler(c)) as server:
+            c.start_worker()
+            try: server.serve_forever()
+            finally:
+                c.stop_requested.set(); c.worker_thread.join()
 if __name__=='__main__': main()

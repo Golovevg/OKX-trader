@@ -1,0 +1,661 @@
+{
+  "revision": "28d8da0d9d8e0ba08252f7abcebe3e9050d0d9b5",
+  "run": 48797956650,
+  "platform": "ubuntu-latest x86_64",
+  "groups": {
+    "python (3.12, engine)": {
+      "job": 150028018635,
+      "packages": {
+        "websockets": [
+          "15.0.1",
+          "64dee438fed052b52e4f98f76c5790513235efaa1ef7f3f2192c392cd7c91b65"
+        ]
+      }
+    },
+    "python (3.12, postgres)": {
+      "job": 150028018747,
+      "packages": {
+        "psycopg": [
+          "3.3.10",
+          "a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440"
+        ],
+        "psycopg-binary": [
+          "3.3.10",
+          "65e34b4ed6435022128c8a070ef8ae3476590ba7be4b6a4c418189791a90a8f8"
+        ],
+        "typing_extensions": [
+          "4.16.0",
+          "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+        ]
+      }
+    },
+    "python (3.11, ui)": {
+      "job": 150028018766,
+      "packages": {
+        "annotated-doc": [
+          "0.0.7",
+          "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6"
+        ],
+        "annotated-types": [
+          "0.8.0",
+          "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+        ],
+        "anyio": [
+          "4.16.0",
+          "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+        ],
+        "click": [
+          "8.5.1",
+          "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+        ],
+        "fastapi": [
+          "0.167.0",
+          "22199e232db1f211319e78da9a3eaea1ed18e1060d9c712d194f430a86cf68da"
+        ],
+        "h11": [
+          "0.16.0",
+          "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"
+        ],
+        "idna": [
+          "3.22",
+          "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+        ],
+        "opentelemetry-api": [
+          "1.46.1",
+          "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+        ],
+        "pydantic": [
+          "2.14.4",
+          "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc"
+        ],
+        "pydantic_core": [
+          "2.50.5",
+          "488319076ec92908b91fc6265ce761f1d78748f69f85518564fd16bf333e1b70"
+        ],
+        "starlette": [
+          "1.10.0",
+          "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"
+        ],
+        "typing-inspection": [
+          "0.4.5",
+          "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39"
+        ],
+        "typing_extensions": [
+          "4.16.0",
+          "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+        ],
+        "uvicorn": [
+          "0.40.0",
+          "c6c8f55bc8bf13eb6fa9ff87ad62308bbbc33d0b67f84293151efe87e0d5f2ee"
+        ]
+      }
+    },
+    "python (3.12, browser)": {
+      "job": 150028018821,
+      "packages": {
+        "greenlet": [
+          "3.5.6",
+          "975736b002ed080d124cf81a79cb7e05cb26d6b3f5c7a7b651c0fcce70353aa1"
+        ],
+        "playwright": [
+          "1.51.0",
+          "d5c9f67bc6ef49094618991c78a1466c5bac5ed09157660d78b8510b77f92746"
+        ],
+        "pyee": [
+          "12.1.1",
+          "18a19c650556bb6b32b406d7f017c8f513aceed1ef7ca618fb65de7bd2d347ef"
+        ],
+        "typing_extensions": [
+          "4.16.0",
+          "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+        ]
+      }
+    },
+    "python (3.12, test)": {
+      "job": 150028018852,
+      "packages": {
+        "annotated-doc": [
+          "0.0.7",
+          "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6"
+        ],
+        "annotated-types": [
+          "0.8.0",
+          "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+        ],
+        "anyio": [
+          "4.16.0",
+          "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+        ],
+        "certifi": [
+          "2026.11.20",
+          "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"
+        ],
+        "click": [
+          "8.5.1",
+          "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+        ],
+        "fastapi": [
+          "0.167.0",
+          "22199e232db1f211319e78da9a3eaea1ed18e1060d9c712d194f430a86cf68da"
+        ],
+        "h11": [
+          "0.16.0",
+          "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"
+        ],
+        "httpcore": [
+          "1.0.9",
+          "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55"
+        ],
+        "httpx": [
+          "0.28.1",
+          "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad"
+        ],
+        "idna": [
+          "3.22",
+          "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+        ],
+        "opentelemetry-api": [
+          "1.46.1",
+          "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+        ],
+        "pydantic": [
+          "2.14.4",
+          "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc"
+        ],
+        "pydantic_core": [
+          "2.50.5",
+          "470bbc2495367f60d3ca849a8039e4c164701d10637e7743f4427d92651bdb6d"
+        ],
+        "starlette": [
+          "1.10.0",
+          "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"
+        ],
+        "typing-inspection": [
+          "0.4.5",
+          "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39"
+        ],
+        "typing_extensions": [
+          "4.16.0",
+          "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+        ],
+        "uvicorn": [
+          "0.40.0",
+          "c6c8f55bc8bf13eb6fa9ff87ad62308bbbc33d0b67f84293151efe87e0d5f2ee"
+        ]
+      }
+    },
+    "python (3.11, browser)": {
+      "job": 150028018870,
+      "packages": {
+        "greenlet": [
+          "3.5.6",
+          "1c20ea32a73d17b9b60e3371240e17b0068120c98a5ec01a224a7dd8c89733ba"
+        ],
+        "playwright": [
+          "1.51.0",
+          "d5c9f67bc6ef49094618991c78a1466c5bac5ed09157660d78b8510b77f92746"
+        ],
+        "pyee": [
+          "12.1.1",
+          "18a19c650556bb6b32b406d7f017c8f513aceed1ef7ca618fb65de7bd2d347ef"
+        ],
+        "typing_extensions": [
+          "4.16.0",
+          "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+        ]
+      }
+    },
+    "python (3.11, test)": {
+      "job": 150028018922,
+      "packages": {
+        "annotated-doc": [
+          "0.0.7",
+          "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6"
+        ],
+        "annotated-types": [
+          "0.8.0",
+          "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+        ],
+        "anyio": [
+          "4.16.0",
+          "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+        ],
+        "certifi": [
+          "2026.11.20",
+          "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"
+        ],
+        "click": [
+          "8.5.1",
+          "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+        ],
+        "fastapi": [
+          "0.167.0",
+          "22199e232db1f211319e78da9a3eaea1ed18e1060d9c712d194f430a86cf68da"
+        ],
+        "h11": [
+          "0.16.0",
+          "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"
+        ],
+        "httpcore": [
+          "1.0.9",
+          "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55"
+        ],
+        "httpx": [
+          "0.28.1",
+          "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad"
+        ],
+        "idna": [
+          "3.22",
+          "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+        ],
+        "opentelemetry-api": [
+          "1.46.1",
+          "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+        ],
+        "pydantic": [
+          "2.14.4",
+          "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc"
+        ],
+        "pydantic_core": [
+          "2.50.5",
+          "488319076ec92908b91fc6265ce761f1d78748f69f85518564fd16bf333e1b70"
+        ],
+        "starlette": [
+          "1.10.0",
+          "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"
+        ],
+        "typing-inspection": [
+          "0.4.5",
+          "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39"
+        ],
+        "typing_extensions": [
+          "4.16.0",
+          "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+        ],
+        "uvicorn": [
+          "0.40.0",
+          "c6c8f55bc8bf13eb6fa9ff87ad62308bbbc33d0b67f84293151efe87e0d5f2ee"
+        ]
+      }
+    },
+    "python (3.11, engine)": {
+      "job": 150028018982,
+      "packages": {
+        "websockets": [
+          "15.0.1",
+          "8dd8327c795b3e3f219760fa603dcae1dcc148172290a8ab15158cf85a953413"
+        ]
+      }
+    },
+    "python (3.12, ui)": {
+      "job": 150028018989,
+      "packages": {
+        "annotated-doc": [
+          "0.0.7",
+          "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6"
+        ],
+        "annotated-types": [
+          "0.8.0",
+          "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+        ],
+        "anyio": [
+          "4.16.0",
+          "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+        ],
+        "click": [
+          "8.5.1",
+          "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+        ],
+        "fastapi": [
+          "0.167.0",
+          "22199e232db1f211319e78da9a3eaea1ed18e1060d9c712d194f430a86cf68da"
+        ],
+        "h11": [
+          "0.16.0",
+          "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"
+        ],
+        "idna": [
+          "3.22",
+          "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+        ],
+        "opentelemetry-api": [
+          "1.46.1",
+          "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+        ],
+        "pydantic": [
+          "2.14.4",
+          "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc"
+        ],
+        "pydantic_core": [
+          "2.50.5",
+          "470bbc2495367f60d3ca849a8039e4c164701d10637e7743f4427d92651bdb6d"
+        ],
+        "starlette": [
+          "1.10.0",
+          "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"
+        ],
+        "typing-inspection": [
+          "0.4.5",
+          "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39"
+        ],
+        "typing_extensions": [
+          "4.16.0",
+          "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+        ],
+        "uvicorn": [
+          "0.40.0",
+          "c6c8f55bc8bf13eb6fa9ff87ad62308bbbc33d0b67f84293151efe87e0d5f2ee"
+        ]
+      }
+    },
+    "python (3.11, postgres)": {
+      "job": 150028019158,
+      "packages": {
+        "psycopg": [
+          "3.3.10",
+          "a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440"
+        ],
+        "psycopg-binary": [
+          "3.3.10",
+          "5fdac5a2f25f9d9909a3056ef0e9c8fe42b6d56f718845cda225de2c1a9c4121"
+        ],
+        "typing_extensions": [
+          "4.16.0",
+          "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+        ]
+      }
+    }
+  },
+  "container": {
+    "revision": "67da9381da555d56ebf3a210e164c36a6d9615c5",
+    "run": 48798804237,
+    "groups": {
+      "amd64-engine": {
+        "job": 150030959419,
+        "packages": {
+          "websockets": [
+            "15.0.1",
+            "64dee438fed052b52e4f98f76c5790513235efaa1ef7f3f2192c392cd7c91b65"
+          ]
+        }
+      },
+      "amd64-ui": {
+        "job": 150030959419,
+        "packages": {
+          "annotated-doc": [
+            "0.0.7",
+            "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6"
+          ],
+          "annotated-types": [
+            "0.8.0",
+            "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+          ],
+          "anyio": [
+            "4.16.0",
+            "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+          ],
+          "click": [
+            "8.5.1",
+            "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+          ],
+          "fastapi": [
+            "0.167.0",
+            "22199e232db1f211319e78da9a3eaea1ed18e1060d9c712d194f430a86cf68da"
+          ],
+          "h11": [
+            "0.16.0",
+            "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"
+          ],
+          "idna": [
+            "3.22",
+            "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+          ],
+          "opentelemetry-api": [
+            "1.46.1",
+            "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+          ],
+          "pydantic": [
+            "2.14.4",
+            "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc"
+          ],
+          "pydantic_core": [
+            "2.50.5",
+            "470bbc2495367f60d3ca849a8039e4c164701d10637e7743f4427d92651bdb6d"
+          ],
+          "starlette": [
+            "1.10.0",
+            "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"
+          ],
+          "typing-inspection": [
+            "0.4.5",
+            "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39"
+          ],
+          "typing_extensions": [
+            "4.16.0",
+            "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+          ],
+          "uvicorn": [
+            "0.40.0",
+            "c6c8f55bc8bf13eb6fa9ff87ad62308bbbc33d0b67f84293151efe87e0d5f2ee"
+          ]
+        }
+      },
+      "arm64-engine": {
+        "job": 150030960026,
+        "packages": {
+          "websockets": [
+            "15.0.1",
+            "e8b56bdcdb4505c8078cb6c7157d9811a85790f2f2b3632c7d1462ab5783d215"
+          ]
+        }
+      },
+      "arm64-ui": {
+        "job": 150030960026,
+        "packages": {
+          "annotated-doc": [
+            "0.0.7",
+            "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6"
+          ],
+          "annotated-types": [
+            "0.8.0",
+            "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+          ],
+          "anyio": [
+            "4.16.0",
+            "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+          ],
+          "click": [
+            "8.5.1",
+            "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+          ],
+          "fastapi": [
+            "0.167.0",
+            "22199e232db1f211319e78da9a3eaea1ed18e1060d9c712d194f430a86cf68da"
+          ],
+          "h11": [
+            "0.16.0",
+            "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"
+          ],
+          "idna": [
+            "3.22",
+            "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+          ],
+          "opentelemetry-api": [
+            "1.46.1",
+            "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+          ],
+          "pydantic": [
+            "2.14.4",
+            "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc"
+          ],
+          "pydantic_core": [
+            "2.50.5",
+            "07a62d44515d674d750cfd86b7ce1dd93111be870f378d7c27b37aeb78d0cb4a"
+          ],
+          "starlette": [
+            "1.10.0",
+            "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"
+          ],
+          "typing-inspection": [
+            "0.4.5",
+            "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39"
+          ],
+          "typing_extensions": [
+            "4.16.0",
+            "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+          ],
+          "uvicorn": [
+            "0.40.0",
+            "c6c8f55bc8bf13eb6fa9ff87ad62308bbbc33d0b67f84293151efe87e0d5f2ee"
+          ]
+        }
+      }
+    }
+  },
+  "alpine": {
+    "revision": "7280df50f59e19216bd6ecfdb6470d33d1cdb1e0",
+    "run": 48812403057,
+    "groups": {
+      "arm64-engine": {
+        "job": 150078986278,
+        "packages": {
+          "websockets": [
+            "15.0.1",
+            "d5f6b181bb38171a8ad1d6aa58a67a6aa9d4b38d0f8c5f496b9e42561dfc62fe"
+          ]
+        }
+      },
+      "arm64-ui": {
+        "job": 150078986278,
+        "packages": {
+          "annotated-doc": [
+            "0.0.7",
+            "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6"
+          ],
+          "annotated-types": [
+            "0.8.0",
+            "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+          ],
+          "anyio": [
+            "4.16.0",
+            "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+          ],
+          "click": [
+            "8.5.1",
+            "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+          ],
+          "fastapi": [
+            "0.167.0",
+            "22199e232db1f211319e78da9a3eaea1ed18e1060d9c712d194f430a86cf68da"
+          ],
+          "h11": [
+            "0.16.0",
+            "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"
+          ],
+          "idna": [
+            "3.22",
+            "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+          ],
+          "opentelemetry-api": [
+            "1.46.1",
+            "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+          ],
+          "pydantic": [
+            "2.14.4",
+            "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc"
+          ],
+          "pydantic_core": [
+            "2.50.5",
+            "b66f2434c895652ac21c030d5a3a92c7811f0f9b98af41bf35be899c2d34aa4c"
+          ],
+          "starlette": [
+            "1.10.0",
+            "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"
+          ],
+          "typing-inspection": [
+            "0.4.5",
+            "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39"
+          ],
+          "typing_extensions": [
+            "4.16.0",
+            "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+          ],
+          "uvicorn": [
+            "0.40.0",
+            "c6c8f55bc8bf13eb6fa9ff87ad62308bbbc33d0b67f84293151efe87e0d5f2ee"
+          ]
+        }
+      },
+      "amd64-engine": {
+        "job": 150078986713,
+        "packages": {
+          "websockets": [
+            "15.0.1",
+            "3be571a8b5afed347da347bfcf27ba12b069d9d7f42cb8c7028b5e98bbb12597"
+          ]
+        }
+      },
+      "amd64-ui": {
+        "job": 150078986713,
+        "packages": {
+          "annotated-doc": [
+            "0.0.7",
+            "6bc31bbbec6dfaaedc1676dbc11dbda96fe22a2b5c400e9ebad113fec44a9dc6"
+          ],
+          "annotated-types": [
+            "0.8.0",
+            "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+          ],
+          "anyio": [
+            "4.16.0",
+            "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026"
+          ],
+          "click": [
+            "8.5.1",
+            "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+          ],
+          "fastapi": [
+            "0.167.0",
+            "22199e232db1f211319e78da9a3eaea1ed18e1060d9c712d194f430a86cf68da"
+          ],
+          "h11": [
+            "0.16.0",
+            "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86"
+          ],
+          "idna": [
+            "3.22",
+            "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+          ],
+          "opentelemetry-api": [
+            "1.46.1",
+            "d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5"
+          ],
+          "pydantic": [
+            "2.14.4",
+            "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc"
+          ],
+          "pydantic_core": [
+            "2.50.5",
+            "3cf575867ecaf89aca440e5a4253d2facf1ca37bab30a4e8c205ec611228126a"
+          ],
+          "starlette": [
+            "1.10.0",
+            "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4"
+          ],
+          "typing-inspection": [
+            "0.4.5",
+            "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39"
+          ],
+          "typing_extensions": [
+            "4.16.0",
+            "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+          ],
+          "uvicorn": [
+            "0.40.0",
+            "c6c8f55bc8bf13eb6fa9ff87ad62308bbbc33d0b67f84293151efe87e0d5f2ee"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,14 +1,19 @@
 """Read full completed pre-holdout curves, require identical complete UTC days."""
 import json
 from decimal import Decimal
-from research_jobs import jobs,job_dir
+from research_jobs import jobs,verified_result
 from portfolio_optimizer import optimize
 
 def daily(payload):
     if payload["mode"]!="scenario_only":raise ValueError("Only validation results allowed")
     r=payload["result"];curve=r["equity"];days={}
-    for t,v in curve:days.setdefault(t//86400000,[]).append((t,Decimal(str(v))))
+    previous=-1
+    for t,v in curve:
+        equity=Decimal(str(v))
+        if type(t) is not int or t<=previous or not equity.is_finite() or equity<=0:raise ValueError("Invalid equity observation")
+        days.setdefault(t//86400000,[]).append((t,equity));previous=t
     prev=Decimal(str(r["initial"]));out={}
+    if not prev.is_finite() or prev<=0:raise ValueError("Invalid initial equity")
     for day,rows in sorted(days.items()):
         if [t for t,v in rows]!=list(range(day*86400000,(day+1)*86400000,300000)):raise ValueError("Incomplete day")
         if prev<=0:raise ValueError("Nonpositive equity")
@@ -22,7 +27,7 @@ def analyze(ids,method,cap,reserve):
     returns={};grid=None;period=None
     for ident in ids:
         if ident not in known:raise ValueError("Completed job required")
-        p=json.loads((job_dir()/ident/"result.json").read_text())
+        p=verified_result(ident,known[ident]["summary"])
         d=daily(p);m=p["manifest"]
         key=(m["holdout_start"],tuple(d))
         if period is not None and key!=period:raise ValueError("Nonmatching validation dates")

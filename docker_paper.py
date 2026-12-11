@@ -1,29 +1,11 @@
 """Container-only local paper dashboard. No credentials or private order transport."""
 import argparse
-import fcntl
 import signal
 import threading
-from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
-from pathlib import Path
+from paper_console import exclusive_state
 
 from paper_dashboard import Dashboard, dashboard_handler
-
-
-@contextmanager
-def exclusive_state(directory):
-    """Prevent two instances of this launcher from writing one checkpoint."""
-    directory = Path(directory)
-    directory.mkdir(parents=True, exist_ok=True)
-    with (directory / '.docker-paper.lock').open('a+b') as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise RuntimeError('paper state already locked by another instance') from exc
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def make_server(config, directory, port=8765):

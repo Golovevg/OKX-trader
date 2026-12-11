@@ -11,7 +11,7 @@ Market=Literal["SPOT","MARGIN","SWAP","FUTURES"]
 Percent=Annotated[Decimal,Field(ge=0,le=100,allow_inf_nan=False,max_digits=9,decimal_places=4)]
 class MarketDraft(BaseModel):
     model_config=ConfigDict(extra="forbid")
-    enabled:bool=False
+    enabled:Annotated[bool,Field(strict=True)]=False
     weight_pct:Percent|None=None
     leverage:Annotated[Decimal,Field(ge=1,le=10,allow_inf_nan=False)]|None=None
 
@@ -47,8 +47,11 @@ def result(d,created_at=None):
 
 def load():
     with closing(db()) as c:
-        row=c.execute("SELECT payload,created_at FROM trading_drafts ORDER BY revision DESC LIMIT 1").fetchone()
-    if row:return result(Draft.model_validate_json(row[0]),row[1])
+        row=c.execute("SELECT revision,payload,created_at FROM trading_drafts ORDER BY revision DESC LIMIT 1").fetchone()
+    if row:
+        draft=Draft.model_validate_json(row[1])
+        if draft.revision!=row[0]:raise ValueError("Stored draft revision mismatch")
+        return result(draft,row[2])
     return result(Draft(revision=0,markets={m:MarketDraft() for m in ("SPOT","MARGIN","SWAP","FUTURES")}))
 
 def save(d):

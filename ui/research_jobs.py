@@ -6,7 +6,7 @@ import sqlite3
 import time
 import uuid
 import shutil
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from decimal import Decimal
 from experiments import db as experiment_db
@@ -29,7 +29,7 @@ def inputs():
 def job_dir():
     return Path(os.getenv("OKX_RESEARCH_RESULTS","/ui-state/results"))
 
-def manifest_for(plan, root=None):
+def manifest_for(plan, root=None, *, joint=False):
     """Only operator-provisioned scenario input; never use unapproved cost defaults."""
     root=Path(root or inputs()).resolve()
     if plan["method"]!="walk_forward":
@@ -43,8 +43,8 @@ def manifest_for(plan, root=None):
             if name in market_types:raise ValueError("Separate SPOT and MARGIN jobs required")
             market_types[name]=market.lower() if plan.get("market_semantics_version")==2 else ("swap" if market=="SWAP" else "margin")
     names=list(market_types)
-    if len(names)>2:
-        raise ValueError("First release supports at most two instruments per job")
+    if len(names)>(14 if joint else 2):
+        raise ValueError("Instrument count exceeds scenario capacity")
     path=root/"scenario.json"
     if not path.is_file(): raise ValueError("Missing operator scenario.json")
     if path.stat().st_size>1000000: raise ValueError("Scenario configuration too large")
@@ -107,12 +107,44 @@ def freeze_inputs(manifest):
     manifest["queued_input_sha256"]=hashes
     return manifest
 
+@contextmanager
+def queue_transaction():
+    # Keep the database as the authority. Rollback removes only directories
+    # created by this transaction; a process crash can still leave orphans.
+    created=[]
+    try:
+        with closing(db()) as c,c:
+            yield c,created
+    except BaseException:
+        # A failed commit may have an uncertain outcome. Never delete a
+        # directory referenced by a committed row; if DB is unavailable,
+        # leave it for recover() under the same write lock.
+        try:
+            with closing(db()) as c,c:
+                c.execute("BEGIN IMMEDIATE")
+                for dest in reversed(created):
+                    if not c.execute("SELECT 1 FROM research_jobs WHERE id=?",(dest.name,)).fetchone():
+                        shutil.rmtree(dest,ignore_errors=True)
+        except (OSError,sqlite3.Error):
+            pass
+        raise
+
+
+def create_job_directory(ident,created):
+    dest=job_dir()/ident
+    dest.mkdir(parents=True,exist_ok=False)
+    created.append(dest)
+    return dest
+
 def enqueue(experiment_id):
-    with closing(db()) as c, c:
+    with queue_transaction() as (c,created):
         row=c.execute("SELECT payload FROM experiments WHERE id=?",(experiment_id,)).fetchone()
         if row is None: raise ValueError("Experiment not found")
         plan=json.loads(row[0])
-        manifests=[manifest_for({**plan,"assets":[asset],"markets":[market],"risks_pct":[risk]}) for asset in plan["assets"] for market in plan["markets"] for risk in plan["risks_pct"]]
+        if plan.get("joint_risk") is True:
+            manifests=[manifest_for({**plan,"risks_pct":[risk]},joint=True) for risk in plan["risks_pct"]]
+        else:
+            manifests=[manifest_for({**plan,"assets":[asset],"markets":[market],"risks_pct":[risk]}) for asset in plan["assets"] for market in plan["markets"] for risk in plan["risks_pct"]]
         # Freeze input hashes as well as configuration; cache repeated batch inputs.
         cache={}
         for manifest in manifests:
@@ -125,8 +157,7 @@ def enqueue(experiment_id):
         queued=[]
         for manifest in manifests:
             ident=uuid.uuid4().hex
-            dest=job_dir()/ident
-            dest.mkdir(parents=True,exist_ok=False)
+            dest=create_job_directory(ident,created)
             (dest/"manifest.json").write_text(json.dumps(manifest,sort_keys=True,allow_nan=False))
             now=time.time()
             c.execute("INSERT INTO research_jobs VALUES (?,?,?,?,?,?,?)",(ident,experiment_id,"queued",now,now,None,None))
@@ -190,15 +221,17 @@ def cancel(ident):
         return {"id":ident,"status":status}
 
 def retry(ident):
-    with closing(db()) as c,c:
+    with queue_transaction() as (c,created):
         c.execute("BEGIN IMMEDIATE")
         row=c.execute("SELECT experiment_id,status FROM research_jobs WHERE id=?",(ident,)).fetchone()
         if row is None or row[1] not in ("failed","interrupted","cancelled"):raise ValueError("Job cannot be retried")
         if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running','cancelling')").fetchone()[0]>=140:raise ValueError("Queue capacity reached")
-        new=uuid.uuid4().hex;dest=job_dir()/new;dest.mkdir(parents=True,exist_ok=False)
         original=job_dir()/ident/"manifest.json"
-        if json.loads(original.read_text()).get("evaluation",{}).get("kind")=="holdout":
-            dest.rmdir();raise ValueError("Holdout cannot be retried")
+        tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        sealed=any(c.execute("SELECT 1 FROM "+table+" WHERE job_id=?",(ident,)).fetchone() for table in ("evaluation_seals","holdout_windows") if table in tables)
+        if sealed or json.loads(original.read_text()).get("evaluation",{}).get("kind")=="holdout":
+            raise ValueError("Holdout cannot be retried")
+        new=uuid.uuid4().hex;dest=create_job_directory(new,created)
         shutil.copyfile(original,dest/"manifest.json")
         now=time.time()
         c.execute("INSERT INTO research_jobs VALUES (?,?,?,?,?,?,?)",(new,row[0],"queued",now,now,None,None))
@@ -212,10 +245,32 @@ def events(ident):
 def recover():
     with closing(db()) as c,c:
         c.execute("BEGIN IMMEDIATE")
+        # Enqueue/retry/evaluation hold the same write lock while creating files.
+        # Remove only UUID-shaped orphan directories, never registered jobs.
+        registered={r[0] for r in c.execute("SELECT id FROM research_jobs")}
+        root=job_dir()
+        if root.is_dir():
+            for dest in root.iterdir():
+                if (len(dest.name)==32 and all(ch in "0123456789abcdef" for ch in dest.name)
+                        and dest.name not in registered and dest.is_dir() and not dest.is_symlink()):
+                    # Preserve unexpected content for manual investigation.
+                    if all(p.name=="manifest.json" and p.is_file() and not p.is_symlink() for p in dest.iterdir()):
+                        shutil.rmtree(dest)
         for ident,status in c.execute("SELECT id,status FROM research_jobs WHERE status IN ('running','cancelling')").fetchall():
             state="cancelled" if status=="cancelling" else "interrupted"
             c.execute("UPDATE research_jobs SET status=?,updated=?,message='Worker restarted' WHERE id=?",(state,time.time(),ident))
             event(c,ident,state,"Worker restarted")
+
+def verified_result(ident,summary):
+    # The committed completion summary binds the exact result bytes.
+    # Older, unsealed jobs are readable as historical observations only.
+    expected=summary.get("result_sha256") if isinstance(summary,dict) else None
+    if not isinstance(expected,str) or len(expected)!=64:
+        raise ValueError("Completed result lacks integrity seal; rerun validation")
+    raw=(job_dir()/ident/"result.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=expected:
+        raise ValueError("Completed result integrity mismatch")
+    return json.loads(raw)
 
 def run_one():
     ident=claim()
@@ -225,6 +280,8 @@ def run_one():
         dest=job_dir()/ident
         checkpoint(ident,0,0,"loading")
         payload=research(dest/"manifest.json",dest/"result.json",progress=lambda done,total,stage:checkpoint(ident,done,total,stage))
+        with (dest/"result.json").open("rb") as result_file:
+            result_sha256=hashlib.file_digest(result_file,"sha256").hexdigest()
         r=payload["result"]
         curve=r["equity"]
         stride=max(1,(len(curve)+499)//500)
@@ -233,6 +290,9 @@ def run_one():
         if payload["mode"]!="scenario_only":
             initial=Decimal(payload["manifest"]["settings"]["initial"])
             summary={"mode":payload["mode"],"scenario":payload["manifest"]["evaluation"]["scenario"],"initial":str(initial),"final":str(r["final"]),"max_dd":str(r["max_dd"]),"sharpe":r["sharpe"],"halted":r["halted"],"profit_factor":str(r["profit_factor"]) if r["profit_factor"] is not None else None,"trade_count":len(r["trades"]),"folds":0,"selected_folds":0,"equity":[[t,str(v)] for t,v in sampled],"warnings":payload["warnings"]}
+            summary["fixed_candidate_qualified"]=r["fixed_candidate_qualified"]
+            summary["fixed_candidate_trade_count"]=r["fixed_candidate_trade_count"]
+            summary["result_sha256"]=result_sha256
             finish(ident,"completed",summary=summary)
             return True
         summary={"mode":"scenario_only","risk_pct":str(Decimal(payload["manifest"]["limits"]["risk"])*100),"initial":str(r["initial"]),"final":str(r["final"]),
@@ -241,6 +301,7 @@ def run_one():
                  "equity":[[t,str(v)] for t,v in sampled],"warnings":payload["warnings"]}
         from result_analysis import metrics
         summary.update(metrics(payload))
+        summary["result_sha256"]=result_sha256
         finish(ident,"completed",summary=summary)
     except Cancelled:
         finish(ident,"cancelled","Cancelled by operator")

@@ -1,6 +1,7 @@
 """Conservative clock synchronization gate."""
 import time
 from datetime import datetime,timezone
+from okx_data import epoch_ms
 
 class Clock:
     def __init__(self,wall=time.time,monotonic=time.monotonic):
@@ -11,7 +12,7 @@ class Clock:
         rows=fetch()
         b=self.wall();elapsed=self.monotonic()-m
         if not 0<=elapsed<=2 or abs((b-a)-elapsed)>.25 or len(rows)!=1:raise ValueError("Clock sample rejected")
-        offset=int(rows[0]["ts"])/1000-(a+b)/2
+        offset=epoch_ms(rows[0]["ts"])/1000-(a+b)/2
         if abs(offset)>2:raise ValueError("Clock drift exceeds local limit")
         self.offset=offset;self.checked=self.monotonic();self.anchor=b
     def timestamp(self):

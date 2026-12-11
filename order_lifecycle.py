@@ -51,7 +51,12 @@ class OrderLedger(Ledger):
             state=record["state"];oid=record["ordId"]
             if state not in ACTIVE|TERMINAL or not isinstance(oid,str) or not oid or record["clOrdId"]!=client or record["instId"]!=p["instId"] or record["side"]!=p["side"]:raise ValueError("Order identity mismatch")
             if old[1] and oid!=old[1]:raise ValueError("Exchange order changed")
-            size=number(record["sz"]);expected=number(p["sz"]);filled=number(record["accFillSz"]);t=int(record["uTime"])
+            size=number(record["sz"]);expected=number(p["sz"]);filled=number(record["accFillSz"])
+            raw_time=record["uTime"]
+            if type(raw_time) is not int and not (isinstance(raw_time,str) and raw_time.isascii() and raw_time.isdecimal()):
+                raise ValueError("Invalid order timestamp")
+            t=int(raw_time)
+            if not 0<t<=2**63-1:raise ValueError("Invalid order timestamp")
             if size!=expected or size<=0 or filled>size or t<=0:raise ValueError("Invalid order quantity or timestamp")
             if (state=="filled" and filled!=size) or (state=="live" and filled!=0) or (state=="partially_filled" and not 0<filled<size):raise ValueError("Inconsistent fill state")
             if t<old[3]:return False

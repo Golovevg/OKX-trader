@@ -2,18 +2,24 @@
 import csv
 import io
 import time
+import sqlite3
 from contextlib import closing
 from decimal import Decimal
 from research_jobs import db,job_dir
 from result_analysis import comparison
 
 def queue_report():
-    with closing(db()) as c:
-        counts=dict(c.execute("SELECT status,COUNT(*) FROM research_jobs GROUP BY status"))
-        failures=[dict(id=r[0],message=r[1],updated=r[2]) for r in c.execute("SELECT id,message,updated FROM research_jobs WHERE status IN ('failed','interrupted') ORDER BY updated DESC LIMIT 20")]
     try:
-        age=max(0,time.time()-(job_dir()/".heartbeat").stat().st_mtime)
-        state="recent_heartbeat" if age<=15 else "stale"
+        with closing(db()) as c:
+            c.execute("BEGIN")
+            counts=dict(c.execute("SELECT status,COUNT(*) FROM research_jobs GROUP BY status"))
+            failures=[dict(id=r[0],message=r[1],updated=r[2]) for r in c.execute("SELECT id,message,updated FROM research_jobs WHERE status IN ('failed','interrupted') ORDER BY updated DESC LIMIT 20")]
+    except (OSError,sqlite3.Error):
+        return dict(state="unavailable",heartbeat_age_seconds=None,counts={},failures=[])
+    try:
+        age=time.time()-(job_dir()/".heartbeat").stat().st_mtime
+        state="invalid" if age<0 else "recent_heartbeat" if age<=15 else "stale"
+        if age<0: age=None
     except OSError:age=None;state="unknown"
     return dict(state=state,heartbeat_age_seconds=age,counts=counts,failures=failures)
 

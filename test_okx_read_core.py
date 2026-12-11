@@ -24,9 +24,20 @@ class ReadTests(unittest.TestCase):
         with self.assertRaises(ValueError):c.timestamp()
         c.synchronize(lambda:[{"ts":"1000000"}])
         self.assertEqual(c.timestamp(),"1970-01-01T00:16:40.000Z")
+    def test_clock_rejects_fractional_server_timestamp(self):
+        c=Clock(lambda:1000,lambda:10)
+        c.synchronize(lambda:[{"ts":"1000000"}])
+        with self.assertRaises(ValueError):c.synchronize(lambda:[{"ts":1000000.5}])
+        with self.assertRaises(ValueError):c.timestamp()
     def test_instrument(self):
         row={"instType":"SWAP","state":"live","ctType":"linear","settleCcy":"USDT","ctValCcy":"BTC","ctVal":"0.01","ctMult":"1","instId":"BTC-USDT-SWAP","lotSz":"1","minSz":"1","tickSz":"0.1"}
         self.assertEqual(parse(row,Market.SWAP,D(2),0).base_per_lot,D(".01"))
+    def test_futures_expiry_must_be_exact_timestamp(self):
+        row={"instType":"FUTURES","state":"live","ctType":"linear","settleCcy":"USDT","ctValCcy":"BTC","ctVal":"0.01","ctMult":"1","instId":"BTC-USDT-271231","lotSz":"1","minSz":"1","tickSz":"0.1","expTime":"1000000"}
+        self.assertEqual(parse(row,Market.FUTURES,D(2),0).expires_ms,1000000)
+        for value in (True,1000000.5,"1000000.5",-1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):parse({**row,"expTime":value},Market.FUTURES,D(2),0)
     def test_ledger(self):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t)/"ledger.sqlite"

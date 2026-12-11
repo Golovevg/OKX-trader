@@ -2,7 +2,7 @@
 import argparse, csv, json, os, sqlite3, time
 from contextlib import closing
 from pathlib import Path
-from okx_data import BARS, FIELDS, BASE, public_get, validate, ms
+from okx_data import BARS, FIELDS, BASE, public_get, validate, ms, epoch_ms
 
 
 def download(db, inst, bar, start, end, get=public_get, pause=.15):
@@ -21,11 +21,13 @@ def download(db, inst, bar, start, end, get=public_get, pause=.15):
             page=get('/api/v5/market/history-candles',{'instId':inst,'bar':bar,'after':str(cursor),'limit':'100'})
             if not page: raise RuntimeError('history exhausted before start; checkpoint preserved')
             if any(len(r)!=9 for r in page): raise ValueError('unexpected candle schema')
-            oldest=min(int(r[0]) for r in page)
+            stamps=[epoch_ms(r[0]) for r in page]
+            oldest=min(stamps)
             if oldest>=cursor: raise RuntimeError('pagination stalled')
+            if any(t>=cursor for t in stamps): raise ValueError('candle outside requested cursor')
             with c:
                 for r in page:
-                    ts=int(r[0])
+                    ts=epoch_ms(r[0])
                     if not start<=ts<end: continue
                     if r[8]!='1': raise ValueError('unconfirmed candle in requested range')
                     validate([r],bar,start,end)

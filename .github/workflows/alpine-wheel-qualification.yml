@@ -1,0 +1,80 @@
+name: Alpine wheel qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/alpine-wheel-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Resolve musl wheels twice in isolated candidate base
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/alpine"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          out=Path(os.environ["RUNNER_TEMP"])/"alpine"
+          for src,dst in (("requirements-demo.txt","engine.txt"),("ui/requirements.txt","ui.txt")):
+              pins=[line.split()[0] for line in Path(src).read_text().splitlines() if line and not line.startswith("#")]
+              assert all(re.fullmatch(r"[a-zA-Z0-9_.-]+==[^\s]+",p) for p in pins)
+              (out/dst).write_text("\n".join(pins)+"\n")
+          PY
+          docker run --rm --platform "$PLATFORM" -v "$RUNNER_TEMP/alpine:/evidence" -v "$GITHUB_WORKSPACE:/src:ro" "python:3.12-alpine@sha256:f78d4aeebc7903c6a445e7480e2d765dc0f67e6d235564e66f1f556172e60612" sh -ec '
+            for group in engine ui; do
+              for trial in 1 2; do
+                python -m venv "/tmp/$group-$trial"
+                p="/tmp/$group-$trial/bin/python"
+                "$p" -m pip install --only-binary=:all: --no-cache-dir --report "/evidence/$group-$trial.json" -r "/evidence/$group.txt"
+                "$p" -m pip check
+              done
+            done
+            /tmp/ui-1/bin/python -c "import ssl,sqlite3,fastapi,uvicorn,pydantic_core; print(ssl.OPENSSL_VERSION,sqlite3.sqlite_version)"
+            /tmp/engine-1/bin/python -c "import websockets,ssl,sqlite3"
+            cd /src
+            PYTHONDONTWRITEBYTECODE=1 /tmp/engine-1/bin/python -m unittest discover -q
+          '
+          python - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])/"alpine"
+          for group in ("engine","ui"):
+              def manifest(trial):
+                  report=json.loads((root/f"{group}-{trial}.json").read_text())
+                  result={}
+                  for e in report["install"]:
+                      m=e["metadata"]; d=e["download_info"]["archive_info"]["hashes"]["sha256"]
+                      assert re.fullmatch("[a-f0-9]{64}",d)
+                      assert e["download_info"]["url"].startswith("https://files.pythonhosted.org/")
+                      result[m["name"].lower()]=[m["version"],d]
+                  return result
+              a,b=manifest(1),manifest(2)
+              assert a and a==b
+              print("ALPINE_WHEELS",os.environ["ARCH"],group,json.dumps(a,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: alpine-wheels-${{ matrix.arch }}
+          path: ${{ runner.temp }}/alpine/
+          if-no-files-found: error

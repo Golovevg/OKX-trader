@@ -13,7 +13,17 @@ class ResearchQuality(unittest.TestCase):
         from test_strategy_router import RouterTests
         t=RouterTests();t.setUp()
         s=Scanner(t.rt,[Rule("BTC","momentum",1000)])
-        with patch("strategy_router.signals") as f:
-            s.scan({("BTC",1000):[[0,100,101,99,100,0,0,0,"1"]]},{"BTC":t.q},1000)
-            f.assert_not_called()
+        from unittest.mock import Mock
+        t.rt.apply_signal=Mock()
+        s.scan({("BTC",1000):[[0,100,101,99,100,0,0,0,"1"]]},{"BTC":t.q},1000)
+        self.assertEqual(s.states[("BTC","momentum",1000)].count,1)
+        t.rt.apply_signal.assert_not_called()
         self.assertEqual(t.calls,[])
+
+    def test_rule_parameters_are_immutable(self):
+        params={"lookback":60}
+        rule=Rule("BTC","momentum",1000,parameters=params)
+        params["lookback"]=1
+        self.assertEqual(rule.parameters["lookback"],60)
+        with self.assertRaises(TypeError):
+            rule.parameters["lookback"]=1

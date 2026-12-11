@@ -1,0 +1,57 @@
+name: PostgreSQL crash integration
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  postgres-crash:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OKX_TEST_POSTGRES_DSN: postgresql://ci:ci-disposable-only@127.0.0.1:5432/crash_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-postgres.txt
+      - name: Test patched PostgreSQL service
+        run: |
+          set -euo pipefail
+          docker build -f docker/postgres/Dockerfile -t okx-postgres:test .
+          cleanup() {
+            if docker inspect okx-postgres-test >/dev/null 2>&1; then
+              docker logs okx-postgres-test
+              docker rm -fv okx-postgres-test
+            fi
+          }
+          trap cleanup EXIT
+          for trial in 1 2 3; do
+            echo "POSTGRES_COLD_START $trial"
+            docker run -d --name okx-postgres-test -p 127.0.0.1:5432:5432 -e POSTGRES_USER=ci -e POSTGRES_PASSWORD=ci-disposable-only -e POSTGRES_DB=crash_test okx-postgres:test
+            python - <<'PY'
+          import os
+          import time
+          import psycopg
+          deadline = time.monotonic() + 90
+          while True:
+              try:
+                  with psycopg.connect(os.environ["OKX_TEST_POSTGRES_DSN"], connect_timeout=2) as conn:
+                      db, user, version = conn.execute(
+                          "SELECT current_database(), current_user, current_setting('server_version_num')"
+                      ).fetchone()
+                      if db != "crash_test" or user != "ci" or not 160000 <= int(version) < 170000:
+                          raise RuntimeError(f"Unexpected database identity: {db}, {user}, {version}")
+                      print("POSTGRES_TCP_READY", db, user, version, flush=True)
+                  break
+              except psycopg.OperationalError as exc:
+                  if time.monotonic() >= deadline:
+                      raise RuntimeError("PostgreSQL authenticated TCP readiness timeout") from exc
+                  time.sleep(1)
+          PY
+            python -m unittest -v test_postgres_crash
+            cleanup
+          done

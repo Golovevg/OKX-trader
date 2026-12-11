@@ -44,3 +44,48 @@ class PortfolioTests(unittest.TestCase):
         rr=rows([100+i*.2 for i in range(250)])
         ss=Series(SPEC,rr,{k:signals(rr,k) for k in ('donchian','ema_trend','pullback','momentum')},[0]*len(rr))
         r=simulate_portfolio({'A':ss},'5m');self.assertTrue(r['trades']);self.assertAlmostEqual(r['final']-100,sum(t['net'] for t in r['trades']))
+
+    def test_v3_partial_exit_preserves_residual_equity(self):
+        from portfolio_v3 import simulate_portfolio
+        s=case([100,100,105,106],[1,0,0,0])
+        for row,volume in zip(s.rows,['1','.02','0','1']): row[6]=volume
+        r=simulate_portfolio({'BTC':s},'5m')
+        self.assertFalse(r['trades'])
+        self.assertEqual(r['exit_fills'][0]['quantity'],D('.02'))
+        self.assertEqual(r['unclosed_positions'],{'BTC':D('.03')})
+        self.assertEqual(r['final'],D('100.28'))
+    def test_v3_zero_volume_and_lot_rounding(self):
+        from portfolio_v3 import simulate_portfolio
+        s=case([100,100,105],[1,1,1])
+        s.rows[0][6]='0';s.rows[1][6]='.00159'
+        r=simulate_portfolio({'BTC':s},'5m',volume_participation=D('.1'))
+        self.assertEqual(r['unclosed_positions'],{'BTC':D('.0001')})
+        self.assertFalse(r['trades'])
+        self.assertEqual(r['rejected']['insufficient_liquidity'],1)
+    def test_v3_partial_margin_exit_accounting(self):
+        from portfolio_v3 import simulate_portfolio
+        for side in (-1,1):
+            s=case([100,100,101,102],[side,0,0,0],spec=replace(SPEC,market='margin',fee=D('.001')),carry=[0,D('.001'),D('.001'),D('.001')])
+            s.rows[0][5]='1';s.rows[1][5]='.01';s.rows[2][5]='1'
+            r=simulate_portfolio({'BTC':s},'5m')
+            self.assertFalse(r['unclosed_positions'])
+            self.assertEqual(len(r['trades']),1)
+            self.assertGreaterEqual(len(r['exit_fills']),2)
+            self.assertAlmostEqual(r['trades'][0]['net'],sum(t['net'] for t in r['exit_fills']),places=20)
+            self.assertAlmostEqual(r['final']-100,sum(t['net'] for t in r['trades']),places=20)
+    def test_v3_noninteger_signal_rejected(self):
+        from portfolio_v3 import simulate_portfolio
+        for field,value in [('target',True),('target',1.0),('ts',0.0),('ts',False)]:
+            with self.subTest(field=field,value=value):
+                s=case([100,100,101],[1,1,1])
+                s.signals['test'][0]=replace(s.signals['test'][0],**{field:value})
+                with self.assertRaisesRegex(ValueError,'invalid signal'):
+                    simulate_portfolio({'BTC':s},'5m')
+
+    def test_v3_volume_participation_upper_bound(self):
+        from portfolio_v3 import simulate_portfolio
+        s=case([100,100,101],[1,1,1])
+        for bad in (D('1.0001'),D(2),D(0),D(-1)):
+            with self.subTest(participation=bad),self.assertRaisesRegex(ValueError,'invalid volume participation'):
+                simulate_portfolio({'BTC':s},'5m',volume_participation=bad)
+        self.assertIn('final',simulate_portfolio({'BTC':s},'5m',volume_participation=D(1)))

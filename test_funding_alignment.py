@@ -20,6 +20,9 @@ class FundingTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.align([self.rec(2)], [])
     def test_duplicate(self):
         with self.assertRaises(ValueError): self.align([self.rec(2)]*2,[self.ts[2]])
+    def test_fractional_funding_time(self):
+        r=self.rec(2);r['fundingTime']+=0.5
+        with self.assertRaises(ValueError):self.align([r],[self.ts[2]])
     def test_off_grid(self):
         r=self.rec(2);r['fundingTime']+=1
         with self.assertRaises(ValueError): self.align([r],[self.ts[2]])

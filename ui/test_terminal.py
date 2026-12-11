@@ -45,3 +45,94 @@ class TerminalTests(unittest.TestCase):
     def test_corrupt_checkpoint(self):
         self.write("state.json",{"state":{"version":1},"sha256":"bad"})
         self.assertEqual(snapshot(self.root,1000000)["checkpoint_state"],"invalid")
+
+    def test_coherent_report_does_not_mix_checkpoint(self):
+        self.report()
+        report=json.loads((self.root/"report.json").read_text())
+        report.update(snapshot_version=1,peak="100",fills=[])
+        report["snapshot_sha256"]=hashlib.sha256(json.dumps(report,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+        self.write("report.json",report)
+        sim=envelope({"version":1,"orders":[{"id":"id","instrument":"BTC-USDT-SWAP","side":1}],"fills":[{"order_id":"id","quantity":"1","price":"100","fee":"0.1","timestamp_ms":99}]})
+        self.write("state.json",envelope({"version":1,"sim":json.dumps(sim)}))
+        s=snapshot(self.root,1001000)
+        self.assertEqual(s["snapshot_consistency"],"verified")
+        self.assertEqual(s["fills"],[])
+        report["account"]["equity"]="999"
+        self.write("report.json",report)
+        s=snapshot(self.root,1001000)
+        self.assertEqual(s["state"],"invalid")
+        self.assertIsNone(s["fills"])
+        self.assertIsNone(s["account"])
+    def test_checksummed_but_invalid_report_rejected(self):
+        self.report()
+        report=json.loads((self.root/"report.json").read_text())
+        report.update(snapshot_version=1,peak="100",fills=[])
+        fill={"order_id":"a","instrument":"BTC","side":1,"quantity":"1","price":"100","fee":"0.1","timestamp_ms":99}
+        for changes in ({"account":{}},{"peak":"99"},{"fills":[{**fill,"quantity":"-1"}]},
+                        {"fills":[{**fill,"side":True}]},{"fills":[{**fill,"fee":"-1"}]},
+                        {"fills":[{**fill,"order_id":""}]}):
+            with self.subTest(changes=changes):
+                invalid={**report,**changes}
+                invalid["snapshot_sha256"]=envelope(invalid)["sha256"]
+                self.write("report.json",invalid)
+                self.assertEqual(snapshot(self.root,1001000)["state"],"invalid")
+        self.write("state.json",envelope({"version":True,"sim":""}))
+        self.assertEqual(snapshot(self.root,1001000)["checkpoint_state"],"invalid")
+    def test_legacy_report_does_not_mix_checkpoint(self):
+        self.report()
+        sim=envelope({"version":1,"orders":[],"fills":[]})
+        self.write("state.json",envelope({"version":1,"sim":json.dumps(sim)}))
+        s=snapshot(self.root,1001000)
+        self.assertEqual(s["snapshot_consistency"],"legacy_unverified")
+        self.assertIsNone(s["fills"])
+    def test_history_cannot_be_newer_than_observation(self):
+        self.report()
+        self.write("equity_history.json",[[999999,"100","100"],[1000001,"101","101"]])
+        self.assertEqual(len(snapshot(self.root,1001000)["equity_history"]),1)
+
+    def test_linked_report_detects_advanced_checkpoint(self):
+        self.report()
+        checkpoint=envelope({"version":1,"sim":json.dumps(envelope({"version":1,"orders":[],"fills":[]}))})
+        self.write("state.json",checkpoint)
+        report=json.loads((self.root/"report.json").read_text())
+        report.update(snapshot_version=1,peak="100",fills=[],checkpoint_sha256=checkpoint["sha256"])
+        report["snapshot_sha256"]=envelope(report)["sha256"]
+        self.write("report.json",report)
+        current=snapshot(self.root,1001000)
+        self.assertTrue(current["checkpoint_match"])
+        self.assertEqual(current["snapshot_consistency"],"verified")
+        self.write("state.json",envelope({**checkpoint["state"],"peak":"101"}))
+        advanced=snapshot(self.root,1001000)
+        self.assertFalse(advanced["checkpoint_match"])
+        self.assertEqual(advanced["snapshot_consistency"],"checkpoint_mismatch")
+        self.assertEqual(advanced["fills"],[])
+        self.assertEqual(advanced["checkpoint_state"],"checksum_ok")
+
+    def test_segmented_checkpoint_verifies_head_and_preview(self):
+        import sqlite3
+        data=b'{"parent":null,"orders":[],"fills":[]}'
+        head=hashlib.sha256(data).hexdigest()
+        with sqlite3.connect(self.root/"state.json.history.sqlite") as db:
+            db.execute("CREATE TABLE segments(digest TEXT PRIMARY KEY,payload BLOB)")
+            db.execute("INSERT INTO segments VALUES (?,?)",(head,data))
+        self.write("state.json",envelope({"version":2,"history_head":head,"history_preview":[]}))
+        current=snapshot(self.root,1000000)
+        self.assertEqual(current["checkpoint_state"],"checksum_ok")
+        self.assertEqual(current["checkpoint_format"],2)
+        with sqlite3.connect(self.root/"state.json.history.sqlite") as db:
+            db.execute("UPDATE segments SET payload=?",(b"corrupt",))
+        self.assertEqual(snapshot(self.root,1000000)["checkpoint_state"],"invalid")
+
+    def test_invalid_equity_history_is_not_exposed(self):
+        self.report()
+        for history in ({}, [[-1,"100","100"]], [[True,"100","100"]],
+                        [[1,"100","0"]], [[1,"101","100"]],
+                        [[1,"100","100"],[1,"99","100"]],
+                        [[2,"100","100"],[1,"99","100"]]):
+            with self.subTest(history=history):
+                self.write("equity_history.json",history)
+                s=snapshot(self.root,1001000)
+                self.assertIsNone(s["equity_history"])
+                self.assertEqual(s["state"],"fresh")
+        self.write("equity_history.json",[[1,"-1","100"],[2,"100","100"]])
+        self.assertEqual(len(snapshot(self.root,1001000)["equity_history"]),2)

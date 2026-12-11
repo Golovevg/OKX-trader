@@ -16,3 +16,23 @@ class MonitorTests(unittest.TestCase):
         r=self.call(self.message('/stats'),metrics={'final':'100','sharpe':'NaN','secret':'TOKEN'})
         self.assertIn('100.0000',r); self.assertNotIn('TOKEN',r); self.assertNotIn('NaN',r)
     def test_health(self): self.assertIn('not independently checked',self.call(self.message('/health')))
+
+    def test_observed_status_and_stale_rejection(self):
+        from telegram_monitor import observed_reply
+        for state in ('recent_report','paused','halted','error_reported','stale','invalid','unknown'):
+            observation={'engine_observation':{'state':state,'paused':True}}
+            result=observed_reply(self.message(),allowed_users={1},chat_id=1,observation=observation)
+            if state in ('stale','invalid','unknown'):
+                self.assertIn('unavailable',result)
+            else:
+                self.assertIn('Paper observation: '+state,result)
+                self.assertIn('Trading: disabled',result)
+            self.assertIsNone(observed_reply(self.message(uid=2),allowed_users={1},chat_id=1,observation=observation))
+
+    def test_observed_live_process_with_stale_report_is_not_healthy(self):
+        from telegram_monitor import observed_reply
+        o={'engine_observation':{'state':'stale','paused':None,'liveness_verified':True,'worker_alive':False}}
+        result=observed_reply(self.message('/health'),allowed_users={1},chat_id=1,observation=o)
+        self.assertIn('unavailable',result)
+        self.assertIn('worker: stopped',result)
+        self.assertNotIn('Trading: enabled',result)

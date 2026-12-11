@@ -30,4 +30,61 @@ class BacktestTests(unittest.TestCase):
   r=rows([100+i*.2 for i in range(250)])
   for name in ('donchian','ema_trend','pullback','momentum'):
    a=simulate(r,signals(r,name),'5m',Config('swap',.001,.001),[0]*len(r)); self.assertAlmostEqual(a['final']-100,sum(t['net'] for t in a['trades']),places=8)
+ def test_prior_volume_cap(self):
+  for market,index in [('swap',6),('margin',5)]:
+   r=rows([100,100,101]);r[0][index]='0.01';r[1][index]='100'
+   s=[Signal(int(x[0]),1,10) for x in r]
+   result=simulate(r,s,'5m',Config(market,0,0),[0]*len(r))
+   self.assertAlmostEqual(result['trades'][0]['quantity'],.01)
+   self.assertTrue(result['exit_liquidity_modeled'])
+ def test_zero_prior_volume_blocks_entry(self):
+  r=rows([100,100]);r[0][6]='0'
+  s=[Signal(int(x[0]),1,10) for x in r]
+  result=simulate(r,s,'5m',Config('swap',0,0),[0]*len(r))
+  self.assertEqual(result['trades'],[])
+ def test_partial_exit_and_unresolved_exposure(self):
+  r=rows([100,100,105,106]);r[0][6]='1';r[1][6]='0.02';r[2][6]='0'
+  sig=[Signal(int(x[0]),side,10 if side else None) for x,side in zip(r,[1,0,0,0])]
+  result=simulate(r,sig,'5m',Config('swap',0,0),[0]*len(r))
+  self.assertEqual(result['trades'],[])
+  self.assertAlmostEqual(result['exit_fills'][0]['quantity'],.02)
+  self.assertAlmostEqual(result['open_quantity'],.03)
+  self.assertTrue(result['unclosed_position'])
+  self.assertAlmostEqual(result['final'],100+.02*5+.03*6)
+ def test_entry_exit_share_one_budget(self):
+  r=rows([100,100]);r[0][6]='0.02'
+  sig=[Signal(int(x[0]),1,10) for x in r]
+  result=simulate(r,sig,'5m',Config('swap',0,0),[0]*len(r))
+  self.assertEqual(result['trades'],[])
+  self.assertAlmostEqual(result['open_quantity'],.02)
+ def test_volume_participation(self):
+  r=rows([100,100]);r[0][6]='0.1'
+  sig=[Signal(int(x[0]),1,10) for x in r]
+  result=simulate(r,sig,'5m',Config('swap',0,0,volume_participation=.1),[0]*len(r))
+  self.assertAlmostEqual(result['open_quantity'],.01)
+  with self.assertRaises(ValueError):
+   simulate(r,sig,'5m',Config('swap',0,0,volume_participation=1.1),[0]*len(r))
+ def test_partial_exits_count_one_trade(self):
+  r=rows([100,100,105,106]);r[0][6]='1';r[1][6]='.02';r[2][6]='1'
+  sig=[Signal(int(x[0]),side,10 if side else None) for x,side in zip(r,[1,0,0,0])]
+  result=simulate(r,sig,'5m',Config('swap',0,0),[0]*len(r))
+  self.assertEqual(len(result['trades']),1)
+  self.assertEqual(len(result['exit_fills']),2)
+  self.assertAlmostEqual(result['trades'][0]['quantity'],.05)
+  self.assertAlmostEqual(result['trades'][0]['net'],result['final']-100)
+ def test_partial_stop_marks_adverse_residual(self):
+  r=rows([100,100,100]);r[0][6]='1';r[1][6]='0'
+  r[1][3]='1'
+  sig=[Signal(int(x[0]),1,1) for x in r]
+  result=simulate(r,sig,'5m',Config('swap',0,0,risk=.02),[0]*len(r))
+  self.assertTrue(result['halted'])
+  self.assertGreater(result['max_dd'],.15)
+ def test_noninteger_signal_rejected(self):
+  from dataclasses import replace
+  r=rows([100,100,101]); valid=[Signal(int(x[0]),1,10) for x in r]
+  for field,value in [('target',True),('target',1.0),('ts',0.0),('ts',False)]:
+   with self.subTest(field=field,value=value):
+    bad=[replace(valid[0],**{field:value}),*valid[1:]]
+    with self.assertRaisesRegex(ValueError,'invalid signal'):
+     simulate(r,bad,'5m',Config('swap',0,0),[0]*len(r))
 if __name__=='__main__': unittest.main()

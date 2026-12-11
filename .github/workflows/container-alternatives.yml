@@ -1,0 +1,164 @@
+name: Alternative base image qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/container-alternatives.yml'
+      - 'ui/Dockerfile'
+      - 'docker/postgres/Dockerfile'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  alternatives:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+            platform: linux/amd64
+            archive: trivy_0.77.0_Linux-64bit.tar.gz
+            sha256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            platform: linux/arm64
+            archive: trivy_0.77.0_Linux-ARM64.tar.gz
+            sha256: fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compare official base image alternatives
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+          SHA256: ${{ matrix.sha256 }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/alternatives"
+          out="$RUNNER_TEMP/alternatives"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/$ARCHIVE" "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/$ARCHIVE"
+          echo "$SHA256  $RUNNER_TEMP/$ARCHIVE" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$ARCHIVE" -C "$RUNNER_TEMP" trivy
+          for pair in "python-bookworm|python:3.12-slim-bookworm" "python-trixie|python:3.12-slim-trixie" "python-alpine|python:3.12-alpine" "node-trixie|node:22-trixie-slim" "node-alpine|node:22-alpine" "postgres-bookworm|postgres:16-bookworm" "postgres-alpine|postgres:16-alpine"; do
+            label="${pair%%|*}"; tag="${pair#*|}"
+            docker buildx imagetools inspect "$tag" > "$out/$label.manifest.txt"
+            digest="$(awk '/^Digest:/{print $2; exit}' "$out/$label.manifest.txt")"
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            image="$tag@$digest"
+            echo "ALTERNATIVE_IMAGE $label $image"
+            docker pull --platform "$PLATFORM" "$image"
+            docker image inspect "$image" --format '{{.Id}} {{.Architecture}} {{.Size}}' > "$out/$label.image.txt"
+            "$RUNNER_TEMP/trivy" image --image-src docker --scanners vuln --pkg-types os --list-all-pkgs --format json --output "$out/$label.json" --timeout 5m --exit-code 0 "$image"
+            status=0
+            case "$label" in
+              python-*)
+                docker run --rm --platform "$PLATFORM" -v "$GITHUB_WORKSPACE:/src:ro" "$image" sh -ec '
+                  python -m venv /tmp/check
+                  /tmp/check/bin/python -m pip install --require-hashes --only-binary=:all: -r /src/requirements-demo.txt -r /src/ui/requirements.txt
+                  /tmp/check/bin/python -m pip check
+                  /tmp/check/bin/python -c "import ssl,sqlite3,websockets,fastapi; print(ssl.OPENSSL_VERSION,sqlite3.sqlite_version)"
+                ' > "$out/$label.compatibility.txt" 2>&1 || status=$?
+                ;;
+              node-*)
+                docker run --rm --platform "$PLATFORM" -v "$GITHUB_WORKSPACE/ui:/src:ro" "$image" sh -ec '
+                  mkdir /tmp/ui && cp -R /src/package.json /src/package-lock.json /src/tsconfig.json /src/index.html /src/src /tmp/ui/
+                  cd /tmp/ui && npm ci --no-audit --no-fund && npm run build
+                ' > "$out/$label.compatibility.txt" 2>&1 || status=$?
+                ;;
+              postgres-*)
+                docker run --rm --platform "$PLATFORM" "$image" postgres --version > "$out/$label.compatibility.txt" 2>&1 || status=$?
+                ;;
+            esac
+            echo "ALTERNATIVE_COMPATIBILITY $label $status"
+            cat "$out/$label.compatibility.txt"
+          done
+          "$RUNNER_TEMP/trivy" --version > "$out/scanner.txt"
+          python - <<'PY'
+          import collections, json, os
+          from pathlib import Path
+          for path in sorted((Path(os.environ["RUNNER_TEMP"])/"alternatives").glob("*.json")):
+              data = json.loads(path.read_text())
+              os_results = [r for r in data.get("Results",[]) if r.get("Class")=="os-pkgs"]
+              assert os_results and any(r.get("Packages") for r in os_results), path
+              rows=[v for r in os_results for v in r.get("Vulnerabilities",[])]
+              serious=[v for v in rows if v["Severity"] in ("HIGH","CRITICAL")]
+              print("ALTERNATIVE_SECURITY",path.stem,json.dumps({"counts":dict(collections.Counter(v["Severity"] for v in rows)),"unique_serious":len({v["VulnerabilityID"] for v in serious}),"fixable":sum(bool(v.get("FixedVersion")) for v in serious),"unfixed":sum(not v.get("FixedVersion") for v in serious)},sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: alternative-bases-${{ matrix.arch }}
+          path: ${{ runner.temp }}/alternatives/
+          if-no-files-found: error
+  removal-analysis:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Inspect removal candidates without modifying effective images
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/removal"
+          out="$RUNNER_TEMP/removal"
+          docker build --platform "$PLATFORM" -f Dockerfile -t okx-engine:removal .
+          docker build --platform "$PLATFORM" -f ui/Dockerfile --target build -t okx-node:removal .
+          docker build --platform "$PLATFORM" -f docker/postgres/Dockerfile -t okx-postgres:removal .
+          for image in engine node postgres; do
+            docker run --rm --platform "$PLATFORM" --user 0 --entrypoint sh "okx-$image:removal" -ec '
+              if ! command -v dpkg-query >/dev/null; then
+                apk info -vv
+                for pkg in libxml2 libssl3 libcrypto3 sqlite-libs zlib zstd-libs ncurses-libs; do
+                  if apk info -e "$pkg"; then
+                    echo "APK_REMOVAL_SIMULATION $pkg"
+                    apk del --simulate "$pkg" || true
+                    apk info -r "$pkg"
+                  fi
+                done
+                if command -v pg_config >/dev/null; then ldd "$(pg_config --bindir)/postgres"; fi
+                exit 0
+              fi
+              dpkg-query -W -f="\${Package} \${Version} \${Essential}\n"
+              for pkg in mount util-linux login bsdutils perl-base ncurses-bin libacl1 libsqlite3-0 libxml2 libsystemd0 libudev1 gnupg dirmngr gzip openssl zlib1g; do
+                if dpkg-query -W "$pkg" >/dev/null 2>&1; then
+                  echo "REMOVAL_SIMULATION $pkg"
+                  apt-get -s purge "$pkg" || true
+                  dpkg-query -W -f="\${Package} essential=\${Essential} depends=\${Depends}\n" "$pkg"
+                fi
+              done
+              echo "MINIZIP_CHECK"
+              dpkg -l | grep -i minizip || true
+              find /usr /lib -iname "*minizip*" -print 2>/dev/null || true
+              if command -v python >/dev/null; then
+                python -c "import _sqlite3,_ssl; print(_sqlite3.__file__,_ssl.__file__)"
+                ldd "$(python -c "import _sqlite3; print(_sqlite3.__file__)")"
+                ldd "$(python -c "import _ssl; print(_ssl.__file__)")"
+              fi
+              if command -v pg_config >/dev/null; then
+                ldd "$(pg_config --bindir)/postgres"
+              fi
+            ' > "$out/$image.txt"
+            cat "$out/$image.txt"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: removal-analysis-${{ matrix.arch }}
+          path: ${{ runner.temp }}/removal/
+          if-no-files-found: error

@@ -1,6 +1,7 @@
 """Offline private WebSocket protocol. No network connection or trading."""
 import time
 import json
+import sqlite3
 from threading import RLock
 from collections import deque
 from copy import deepcopy
@@ -68,7 +69,7 @@ class Session:
                     self.events.append((self.sequence,channel,deepcopy(row)))
             else:raise ValueError("Unknown session event")
             self.last=self.clock()
-        except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,OSError) as exc:
+        except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,OSError,sqlite3.Error) as exc:
             self.state="fault";self.issues.append(type(exc).__name__);raise
     def heartbeat(self):
         if self.state in ("disconnected","fault"):return None

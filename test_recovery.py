@@ -31,3 +31,13 @@ class RecoveryTests(unittest.TestCase):
     def test_inconsistent_fill(self):
         self.sim.fills.clear()
         with self.assertRaises(ValueError): save(self.path,self.sim)
+
+    def test_checksummed_envelope_preserves_exact_legacy_bytes(self):
+        import hashlib
+        from recovery import canonical, checksummed
+        payload={'unicode':'решение','nested':[1,{'value':'0.001'}]}
+        for key in ('state','payload'):
+            expected=hashlib.sha256(canonical(payload)).hexdigest()
+            data,digest=checksummed(payload,key)
+            self.assertEqual(digest,expected)
+            self.assertEqual(data,canonical({key:payload,'sha256':expected}))

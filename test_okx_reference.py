@@ -7,6 +7,9 @@ class ReferenceTests(unittest.TestCase):
         def get(p,a): return [r for r in rows if int(r['fundingTime'])<int(a['after'])][-2:][::-1]
         x=funding('BTC-USDT-SWAP',100,400,get,lambda _:None)
         self.assertEqual([r['fundingTime'] for r in x['records']],[100,200,300]);self.assertTrue(x['reached_start']);self.assertFalse(x['coverage_verified'])
+    def test_fractional_funding_time(self):
+        r={'instId':'BTC-USDT-SWAP','fundingTime':200.5,'realizedRate':'.001'}
+        with self.assertRaises(ValueError):funding('BTC-USDT-SWAP',100,400,lambda *_:[r],lambda _:None)
     def test_missing_history(self):
         x=funding('BTC-USDT-SWAP',100,400,lambda p,a:[],lambda _:None)
         self.assertFalse(x['reached_start'])

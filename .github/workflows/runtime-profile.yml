@@ -1,0 +1,41 @@
+name: Runtime performance profile
+on:
+  push:
+    branches: [fix/g1-stabilization-20261210]
+    paths:
+      - benchmark_runtime.py
+      - benchmark_reproducibility.py
+      - test_benchmark_reproducibility.py
+      - runtime_cache.py
+      - runtime_telemetry.py
+      - recovery.py
+      - .github/workflows/runtime-profile.yml
+      - multi_runtime.py
+      - runtime_history.py
+      - paper_analytics.py
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: |
+          set -o pipefail
+          python benchmark_runtime.py --trades 400 --quotes 3 | tee "$RUNNER_TEMP/runtime-profile.json"
+      - run: |
+          set -o pipefail
+          for n in 100 200 400 800; do
+            python benchmark_reproducibility.py --trades "$n" --quotes 3 --repeats 5 | tee "$RUNNER_TEMP/runtime-reproducibility-$n.json"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runtime-profile
+          path: |
+            ${{ runner.temp }}/runtime-profile.json
+            ${{ runner.temp }}/runtime-reproducibility-*.json

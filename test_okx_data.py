@@ -13,9 +13,25 @@ class Tests(unittest.TestCase):
  def test_unconfirmed(self,_):
   rows=collect('BTC-USDT','5m',0,2*S,lambda *_:[row(S,'0'),row(0)])
   self.assertEqual(validate(rows,'5m',0,2*S)['missing'],1)
+ @patch('okx_data.time.sleep')
+ def test_timestamp_integrity(self,_):
+  from okx_data import ms
+  for bad in (True,0.5,'0.5','+0',' 0'):
+   r=row(0);r[0]=bad
+   with self.subTest(bad=bad):
+    with self.assertRaises(ValueError):validate([r],'5m',0,S)
+    with self.assertRaises(ValueError):collect('BTC-USDT','5m',0,S,lambda *_:[r])
+  self.assertEqual(ms('2026-01-01T03:00:00+03:00'),ms('2026-01-01T00:00:00Z'))
+  self.assertEqual(ms('2026-01-01T00:00:00.001Z')-ms('2026-01-01T00:00:00Z'),1)
+  with self.assertRaises(ValueError):ms('2026-01-01T00:00:00.0001Z')
  def test_invalid(self):
   r=row(0);r[2]='8'
   with self.assertRaises(ValueError):validate([r],'5m',0,S)
+ @patch('okx_data.time.sleep')
+ def test_mixed_cursor_page_rejected(self,_):
+  pages=iter([[row(3*S),row(2*S)],[row(2*S),row(S),row(0)]])
+  with self.assertRaisesRegex(ValueError,'outside requested cursor'):
+   collect('BTC-USDT','5m',0,4*S,lambda *_:next(pages))
  def test_stalled(self):
   with self.assertRaises(RuntimeError):collect('BTC-USDT','5m',0,S,lambda *_:[row(S)])
 class PublicHttpTests(unittest.TestCase):

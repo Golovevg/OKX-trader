@@ -2,14 +2,14 @@
 No inference of missing events, no rounding to candle boundaries.
 """
 from decimal import Decimal as D
-from okx_data import BARS, validate
+from okx_data import BARS, validate, epoch_ms
 
 
 def align_funding(rows, records, expected_times, instrument, bar='5m'):
     if not rows or not instrument.endswith('-SWAP'):
         raise ValueError('missing rows or invalid instrument')
     step = BARS[bar]
-    grid = [int(r[0]) for r in rows]
+    grid = [epoch_ms(r[0]) for r in rows]
     start, end = grid[0], grid[-1]+step
     if not validate(rows,bar,start,end)['complete']:
         raise ValueError('incomplete candle grid')
@@ -20,7 +20,7 @@ def align_funding(rows, records, expected_times, instrument, bar='5m'):
         raise ValueError('duplicate calendar event')
     found = {}
     for r in records:
-        t = int(r['fundingTime'])
+        t = epoch_ms(r['fundingTime'])
         if r['instId'] != instrument or not start <= t < end or t % step or t in found:
             raise ValueError('invalid, off-grid or duplicate funding event')
         rate = D(str(r['realizedRate']))

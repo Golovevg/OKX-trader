@@ -20,14 +20,17 @@ def audit(position,orders,*,snapshot_complete=False):
     p=position
     def result(ok,reason):return {"coverage_observed":ok,"reason":reason,"trading_enabled":False}
     if snapshot_complete is not True:return result(False,"incomplete_snapshot")
-    if p.market not in (Market.SWAP,Market.FUTURES):return result(False,"market_protection_not_verified")
+    if not isinstance(p,Position) or not isinstance(p.instrument,str) or not p.instrument or p.margin_mode not in ("isolated","cross"):return result(False,"invalid_position")
+    if not isinstance(p.market,Market) or p.market not in (Market.SWAP,Market.FUTURES):return result(False,"market_protection_not_verified")
+    if not isinstance(orders,(list,tuple)) or any(not isinstance(r,dict) for r in orders):return result(False,"malformed_inventory")
     if any(not isinstance(x,D) or not x.is_finite() for x in (p.quantity,p.mark,p.stop)) or p.quantity==0 or min(p.mark,p.stop)<=0:return result(False,"invalid_position")
     if p.quantity*(p.mark-p.stop)<=0:return result(False,"stop_already_crossed")
     candidates=[r for r in orders if r.get("instId")==p.instrument and r.get("slTriggerPx") not in (None,"")]
     if len(candidates)!=1:return result(False,"missing_or_multiple_stops")
     r=candidates[0]
     try:
-        if not r.get("algoId") or r.get("state")!="live" or r.get("ordType")!="conditional" or r.get("side")!=("sell" if p.quantity>0 else "buy") or r.get("posSide")!="net" or r.get("tdMode")!=p.margin_mode or (r.get("reduceOnly") is not True and r.get("reduceOnly")!="true"):return result(False,"incompatible_stop")
+        if not isinstance(r.get("algoId"),str) or not r["algoId"] or r.get("state")!="live" or r.get("ordType")!="conditional" or r.get("side")!=("sell" if p.quantity>0 else "buy") or r.get("posSide")!="net" or r.get("tdMode")!=p.margin_mode or (r.get("reduceOnly") is not True and r.get("reduceOnly")!="true"):return result(False,"incompatible_stop")
+        if any(not isinstance(r.get(k),str) or not r[k] for k in ("slTriggerPx","slOrdPx","sz")):return result(False,"malformed_stop")
         if r.get("slTriggerPxType")!="mark" or D(r["slTriggerPx"])!=p.stop or D(r["slOrdPx"])!=-1 or D(r["sz"])!=abs(p.quantity):return result(False,"stop_parameters_mismatch")
     except (ValueError,TypeError,KeyError,ArithmeticError):return result(False,"malformed_stop")
     return result(True,"exact_stop_observed")
@@ -38,6 +41,8 @@ def audit_inventory(positions,orders,*,snapshot_complete=False):
         return {"coverage_observed":ok,"reasons":reasons,"checks":list(checks),"trading_enabled":False}
     if snapshot_complete is not True or positions is None or orders is None:
         return result(False,["incomplete_inventory"])
+    if not isinstance(positions,(list,tuple)) or not isinstance(orders,(list,tuple)):
+        return result(False,["malformed_inventory"])
     try:
         positions=list(positions);orders=list(orders)
         ids=[p.instrument for p in positions]

@@ -1,0 +1,146 @@
+name: Batch O dependency evidence
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/dependency-audit.yml'
+      - '**/requirements*.txt'
+      - 'ui/package*.json'
+      - '**/Dockerfile'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+        group: [engine, ui, test, postgres, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Resolve actual dependencies
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/target"
+          p="$RUNNER_TEMP/target/bin/python"
+          case "$GROUP" in
+            engine) args=(-r requirements-demo.txt);;
+            ui) args=(-r ui/requirements.txt);;
+            test) args=(-r ui/requirements-test.txt);;
+            postgres) args=(-r requirements-postgres.txt);;
+            browser) args=(-r requirements-browser.txt);;
+          esac
+          "$p" -m pip install --require-hashes --only-binary=:all: --report "$RUNNER_TEMP/install.json" "${args[@]}"
+          "$p" -m pip check
+          "$p" -m pip freeze | tee "$RUNNER_TEMP/resolved.txt"
+          "$p" -m pip inspect > "$RUNNER_TEMP/inspect.json"
+          python -m venv "$RUNNER_TEMP/repeat"
+          q="$RUNNER_TEMP/repeat/bin/python"
+          "$q" -m pip install --require-hashes --only-binary=:all: --no-cache-dir --report "$RUNNER_TEMP/repeat.json" "${args[@]}"
+          "$q" -m pip check
+          "$q" -m pip freeze > "$RUNNER_TEMP/repeat.txt"
+          diff -u "$RUNNER_TEMP/resolved.txt" "$RUNNER_TEMP/repeat.txt"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          def manifest(name):
+              report = json.loads((root / name).read_text())
+              result = {}
+              for entry in report["install"]:
+                  meta = entry["metadata"]
+                  digest = entry["download_info"]["archive_info"]["hashes"]["sha256"]
+                  assert len(digest) == 64
+                  result[meta["name"].lower()] = [meta["version"], digest]
+              return result
+          first, second = manifest("install.json"), manifest("repeat.json")
+          assert first and first == second, (first, second)
+          print("PYTHON_REPRODUCIBILITY", json.dumps(first, sort_keys=True))
+          PY
+          python -m venv "$RUNNER_TEMP/auditor"
+          "$RUNNER_TEMP/auditor/bin/python" -m pip install pip-audit==2.10.1
+          "$RUNNER_TEMP/auditor/bin/python" -m pip freeze > "$RUNNER_TEMP/auditor.txt"
+          status=0
+          "$RUNNER_TEMP/auditor/bin/python" -m pip_audit --strict --no-deps --disable-pip -r "$RUNNER_TEMP/resolved.txt" --format json --output "$RUNNER_TEMP/python-audit.json" || status=$?
+          if test -f "$RUNNER_TEMP/python-audit.json"; then
+            python -c 'import json,sys; p=json.load(open(sys.argv[1])); print(json.dumps([{"name":d["name"],"version":d.get("version"),"vulns":[{"id":v["id"],"fix_versions":v["fix_versions"],"aliases":v.get("aliases",[])} for v in d.get("vulns",[])]} for d in p["dependencies"] if d.get("vulns")],indent=2))' "$RUNNER_TEMP/python-audit.json"
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: python-${{ matrix.python }}-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/install.json
+            ${{ runner.temp }}/resolved.txt
+            ${{ runner.temp }}/inspect.json
+            ${{ runner.temp }}/repeat.json
+            ${{ runner.temp }}/repeat.txt
+            ${{ runner.temp }}/auditor.txt
+            ${{ runner.temp }}/python-audit.json
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - working-directory: ui
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+          git diff --exit-code -- package-lock.json
+          npm run build
+          find dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/build-one.sha256"
+          rm -rf node_modules dist
+          npm ci --no-audit --no-fund
+          npm run build
+          find dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/build-two.sha256"
+          diff -u "$RUNNER_TEMP/build-one.sha256" "$RUNNER_TEMP/build-two.sha256"
+          cat "$RUNNER_TEMP/build-two.sha256"
+          git diff --exit-code -- package-lock.json
+          npm ls --all --json > "$RUNNER_TEMP/npm-tree.json"
+          cp package-lock.json "$RUNNER_TEMP/package-lock.json"
+          status=0
+          npm audit --json > "$RUNNER_TEMP/npm-audit.json" || status=$?
+          cat "$RUNNER_TEMP/npm-audit.json"
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: npm-dependency-evidence
+          path: |
+            ${{ runner.temp }}/build-one.sha256
+            ${{ runner.temp }}/build-two.sha256
+            ${{ runner.temp }}/npm-tree.json
+            ${{ runner.temp }}/package-lock.json
+            ${{ runner.temp }}/npm-audit.json
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set -euo pipefail
+          for image in python:3.12-slim node:22-bookworm-slim postgres:16; do
+            echo "$image"
+            docker buildx imagetools inspect "$image"
+          done | tee "$RUNNER_TEMP/image-manifests.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: image-manifest-evidence
+          path: ${{ runner.temp }}/image-manifests.txt

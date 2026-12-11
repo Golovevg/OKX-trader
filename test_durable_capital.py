@@ -52,3 +52,26 @@ class DurableTests(unittest.TestCase):
         self.assertTrue(self.c.status()["halted"])
     def test_changed_limits_rejected(self):
         with self.assertRaises(ValueError):DurableCapital(self.path,Limits(risk=D(".01")))
+
+    def test_released_history_does_not_change_risk_or_load_payloads(self):
+        self.start()
+        expected=self.c.reserve(self.intent("baseline","BTC"),self.s,0)
+        self.assertTrue(expected.accepted)
+        with self.c.transaction() as conn:
+            conn.execute("UPDATE capital_reservations SET state='released' WHERE id='baseline'")
+            conn.executemany("INSERT INTO capital_reservations VALUES (?,?,?,?,?)",
+                [(f"old-{i}","spot","not loaded","1","released") for i in range(10000)])
+            plan=conn.execute("EXPLAIN QUERY PLAN SELECT id,market,exposure FROM capital_reservations WHERE state='held' ORDER BY id").fetchall()
+            self.assertTrue(any("capital_held_idx" in row[3] for row in plan),plan)
+        actual=self.c.reserve(self.intent("next","BTC"),self.s,0)
+        self.assertEqual(actual,expected)
+        self.assertEqual(self.c.reserve(self.intent("baseline"),self.s,0).reason,"duplicate_intent")
+        self.assertFalse(self.c.reserve(self.intent("old-123","ETH"),self.s,0).accepted)
+
+    def test_held_reservations_still_constrain_new_entry(self):
+        self.start()
+        self.assertTrue(self.c.reserve(self.intent("a"),self.s,0).accepted)
+        with self.c.transaction() as conn:
+            conn.executemany("INSERT INTO capital_reservations VALUES (?,?,?,?,?)",
+                [(f"old-{i}","spot","{}","1","released") for i in range(1000)])
+        self.assertEqual(self.c.reserve(self.intent("b"),self.s,0).reason,"instrument_already_exposed")
