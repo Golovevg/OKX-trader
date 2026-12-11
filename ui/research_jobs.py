@@ -227,7 +227,9 @@ def retry(ident):
         if row is None or row[1] not in ("failed","interrupted","cancelled"):raise ValueError("Job cannot be retried")
         if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running','cancelling')").fetchone()[0]>=140:raise ValueError("Queue capacity reached")
         original=job_dir()/ident/"manifest.json"
-        if json.loads(original.read_text()).get("evaluation",{}).get("kind")=="holdout":
+        tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        sealed=any(c.execute("SELECT 1 FROM "+table+" WHERE job_id=?",(ident,)).fetchone() for table in ("evaluation_seals","holdout_windows") if table in tables)
+        if sealed or json.loads(original.read_text()).get("evaluation",{}).get("kind")=="holdout":
             raise ValueError("Holdout cannot be retried")
         new=uuid.uuid4().hex;dest=create_job_directory(new,created)
         shutil.copyfile(original,dest/"manifest.json")
