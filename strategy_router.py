@@ -141,6 +141,8 @@ class Scanner:
         self.seen={k for k in self.seen if now-k[3]<2*k[2]}
         candidates = {}
         prepared={}
+        staged_states={}
+        staged_histories={}
         for r in self.rules:
             rows = histories.get((r.instrument,r.interval_ms), [])
             q = quotes.get(r.instrument)
@@ -179,10 +181,13 @@ class Scanner:
                 ordered_new=[x for x in ordered if int(x[0])>last]
             else:
                 ordered_new=ordered
-            for x in ordered_new:
-                state.push(x)
-            self.states[stream]=state
-            self.history_cache[stream]=ordered
+            if ordered_new:
+                from copy import deepcopy
+                state=deepcopy(state)
+                for x in ordered_new:
+                    state.push(x)
+            staged_states[stream]=state
+            staged_histories[stream]=ordered
             if state.count<self.minimum[stream]:continue
             s=state.last
             end = s.ts+r.interval_ms
@@ -190,6 +195,8 @@ class Scanner:
             key = (r.instrument,r.strategy,r.interval_ms,s.ts)
             if s.target and s.stop_distance is None: continue
             candidates.setdefault(r.instrument,[]).append((r,s,q,key))
+        self.states.update(staged_states)
+        self.history_cache.update(staged_histories)
         self.save()  # persist the indicator cursor before any order decisions
         selected = []
         for instrument, items in candidates.items():
