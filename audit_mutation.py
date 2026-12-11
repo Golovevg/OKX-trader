@@ -61,6 +61,16 @@ MUTATIONS = [
     ("book_limit", "execution_sim.py", "if o.limit is not None and o.side*(p-o.limit)>0: break", "if False: break", "test_execution_sim"),
     ("book_crossed", "execution_sim.py", "if bids[0][0]>=asks[0][0]:", "if False:", "test_execution_sim"),
     ("book_duplicate_levels", "execution_sim.py", "if any(side*(b[0]-a[0])<=0 for a,b in zip(levels,levels[1:])):", "if False:", "test_execution_sim"),
+    ("runtime_shutdown_type", "multi_runtime.py", "if type(clean_shutdown) is not bool:", "if False:", "test_multi_runtime"),
+    ("runtime_stale_tick", "multi_runtime.py", "or t<=self.sim.last.get(instrument,-1)", "or False", "test_multi_runtime"),
+    ("runtime_history_count", "runtime_history.py", "if any(ledger.filled_by_order.get(k,D(0))!=o.filled for k,o in sim.orders.items()):", "if False:", "test_multi_runtime"),
+    ("router_revised_candle", "strategy_router.py", "if t in incoming and tuple(x)!=incoming[t]:", "if False:", "test_strategy_router"),
+    ("router_history_gap", "strategy_router.py", "if max(incoming)<last or min(incoming)>last+r.interval_ms:", "if False:", "test_strategy_router"),
+    ("backtest_volume_bound", "backtest.py", "not 0<cfg.volume_participation<=1", "not 0<cfg.volume_participation", "test_backtest"),
+    ("portfolio_volume_bound", "portfolio_v3.py", "if not 0<volume_participation<=1:", "if not 0<volume_participation:", "test_portfolio"),
+    ("research_result_seal", "ui/research_jobs.py", "if hashlib.sha256(raw).hexdigest()!=expected:", "if False:", "ui.test_research_jobs"),
+    ("research_holdout_retry", "ui/research_jobs.py", "if sealed or json.loads(original.read_text()).get(\"evaluation\",{}).get(\"kind\")==\"holdout\":", "if False:", "ui.test_evaluation_jobs"),
+    ("ui_control_origin", "ui/backend.py", "or request.headers.get(\"origin\")!=\"http://\"+host", "or False", "ui.test_backend"),
 ]
 
 # Equivalent source anchors for the unchanged historical implementation.
@@ -70,7 +80,7 @@ BASELINE_ALTERNATIVES = {
 }
 
 def run_tests(root, module):
-    env = dict(os.environ, PYTHONPATH=str(root), PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(root),str(root/"ui"))), PYTHONDONTWRITEBYTECODE="1")
     try:
         p = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", module],
                            cwd=root, env=env, stdout=subprocess.PIPE,
@@ -99,6 +109,9 @@ def audit(source):
             row = dict(id=ident, path=path, module=module)
             rows.append(row)
             target = root/path
+            if not target.is_file():
+                row["status"] = "anchor_unavailable"
+                continue
             original = target.read_text()
             row["source_sha256"] = hashlib.sha256(original.encode()).hexdigest()
             if original.count(old) != 1 and ident in BASELINE_ALTERNATIVES:
