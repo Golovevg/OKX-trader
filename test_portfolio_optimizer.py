@@ -51,3 +51,40 @@ class OptimizerTests(unittest.TestCase):
                     elif method=="risk_parity": self.assertAlmostEqual(w,min(cap,2/3),places=3)
                     elif method=="minimum_variance": self.assertLessEqual(reference(w)[1],min(reference(x)[1] for x in grid)+1e-9)
                     else: self.assertGreaterEqual(reference(w)[0],max(reference(x)[0] for x in grid)-1e-5)
+
+    def test_multicomponent_orthogonal_reference(self):
+        from math import prod,sqrt
+        from statistics import mean,stdev
+        # Walsh signs: exactly zero pairwise sample covariance on 32 days.
+        for n in (3,4,8,16):
+            scales=[.01*(1+i/n) for i in range(n)]
+            data={str(i):[.002+scales[i]*(-1 if (j&(i+1)).bit_count()%2 else 1)
+                           for j in range(32)] for i in range(n)}
+            for method in ("equal","risk_parity","minimum_variance","maximum_sharpe"):
+                with self.subTest(n=n,method=method):
+                    r=optimize(data,method,1,.2)
+                    powers={"equal":0,"risk_parity":-1,"minimum_variance":-2,"maximum_sharpe":-2}
+                    target=[s**powers[method] for s in scales]
+                    target=[v/sum(target) for v in target]
+                    self.assertAlmostEqual(sum(r["weights"]),1,places=7)
+                    for actual,expected in zip(r["weights"],target):
+                        self.assertAlmostEqual(actual,expected,delta=0.002)
+                    daily=[.8*sum(w*x for w,x in zip(r["weights"],row)) for row in zip(*data.values())]
+                    self.assertAlmostEqual(r["return_pct"],100*(prod(1+x for x in daily)-1),places=7)
+                    self.assertAlmostEqual(r["annualized_volatility"],stdev(daily)*sqrt(365),places=7)
+
+    def test_singular_and_negative_correlation_reference(self):
+        from math import isfinite
+        a=[.002+(.01 if i%2 else -.01) for i in range(32)]
+        b=[.002-(.01 if i%2 else -.01) for i in range(32)]
+        for data in ({"A":a,"B":a[:],"C":b},{"A":a,"B":a[:],"C":a[:]}):
+            for method in ("equal","risk_parity","minimum_variance","maximum_sharpe"):
+                with self.subTest(negative=data["A"]!=data["C"],method=method):
+                    # cap = 1/n forces a unique feasible allocation irrespective of covariance.
+                    r=optimize(data,method,1/3,.2)
+                    for w in r["weights"]: self.assertAlmostEqual(w,1/3,places=7)
+                    self.assertTrue(isfinite(r["return_pct"]))
+                    self.assertTrue(isfinite(r["annualized_volatility"]))
+                    self.assertAlmostEqual(r["correlation"][0][1],1)
+                    self.assertAlmostEqual(r["correlation"][0][2],1 if data["A"]==data["C"] else -1)
+                    self.assertEqual(r,optimize(data,method,1/3,.2))
