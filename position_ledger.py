@@ -14,8 +14,13 @@ class Ledger:
         self.capital=capital; self.positions={}; self.realized=D(0); self.fees=D(0); self.seen=set(); self.filled_by_order={}
 
     def apply(self, order, fill):
+        if (not isinstance(order.id,str) or not order.id or not isinstance(order.instrument,str) or not order.instrument
+                or type(order.side) is not int or order.side not in (-1,1)
+                or type(order.submitted_ms) is not int or order.submitted_ms<0
+                or type(fill.timestamp_ms) is not int or not isinstance(fill.order_id,str)):
+            raise ValueError('invalid order or fill identity')
         key=(fill.order_id,fill.timestamp_ms)
-        if key in self.seen or fill.order_id!=order.id or order.side not in (-1,1) or not positive(fill.quantity) or not positive(fill.price) or not isinstance(fill.fee,D) or not fill.fee.is_finite() or fill.fee<0:
+        if key in self.seen or fill.order_id!=order.id or not positive(fill.quantity) or not positive(fill.price) or not isinstance(fill.fee,D) or not fill.fee.is_finite() or fill.fee<0:
             raise ValueError('invalid or duplicate fill')
         if not positive(order.quantity) or type(fill.timestamp_ms) is not int or fill.timestamp_ms<=order.submitted_ms:raise ValueError("Invalid fill bounds")
         prior=self.filled_by_order.get(order.id,D(0))

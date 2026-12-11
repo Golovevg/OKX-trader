@@ -27,6 +27,14 @@ class OrderTests(unittest.TestCase):
         self.l.observe("a",self.row("partially_filled","1","2"))
         self.assertFalse(self.l.observe("a",self.row("partially_filled","1","2")))
         self.assertFalse(self.l.observe("a",self.row()))
+    def test_invalid_timestamp_does_not_consume_observation(self):
+        for t in (True,1.5,False,'1.5','+1',' 1','١',2**63):
+            with self.subTest(timestamp=t):
+                with self.assertRaises(ValueError):self.l.observe("a",self.row(t=t))
+                self.assertEqual(self.l.states()[0]["updated_ms"],0)
+                self.assertEqual(self.l.states()[0]["state"],"unknown")
+        self.assertTrue(self.l.observe("a",self.row(t="1")))
+        self.assertFalse(self.l.observe("a",self.row(t=1)))
     def test_mismatch(self):
         r=self.row();r["instId"]="ETH-USDT-SWAP"
         with self.assertRaises(ValueError):self.l.observe("a",r)

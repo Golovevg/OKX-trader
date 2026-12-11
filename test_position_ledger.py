@@ -31,6 +31,23 @@ class LedgerTests(unittest.TestCase):
         self.fill('a',-1,1,100,1)
         self.assertEqual(self.l.exit_trigger('BTC',D(109),D(110),D(110),D(80)),'stop')
         self.assertEqual(self.l.exit_trigger('BTC',D(79),D(80),D(110),D(80)),'target')
+    def test_invalid_order_identity_does_not_mutate_account(self):
+        from dataclasses import replace
+        order=Order('a','BTC',1,D(2),0)
+        fill=Fill('a',D(1),D(100),D(1),1)
+        for changes in ({'side':True},{'side':D(1)},{'submitted_ms':False},
+                        {'submitted_ms':-1},{'submitted_ms':0.5},{'instrument':''},{'id':''}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):self.l.apply(replace(order,**changes),fill)
+                self.assertEqual(self.l.positions,{})
+                self.assertEqual(self.l.fees,D(0))
+                self.assertFalse(self.l.seen)
+                self.assertFalse(self.l.filled_by_order)
+        for bad in (True,1.5,[]):
+            with self.subTest(timestamp=bad):
+                with self.assertRaises(ValueError):self.l.apply(order,replace(fill,timestamp_ms=bad))
+        self.l.apply(order,fill)
+        self.assertEqual(self.l.positions['BTC'].quantity,D(1))
     def test_replay(self):
         s=ExecutionSimulator(); s.submit(Order('a','BTC',1,D(2),0)); s.tick('BTC',1,D(99),D(100),D(1))
         self.assertEqual(Ledger.replay(D(1000),s).positions,Ledger.replay(D(1000),decode(encode(s))).positions)
