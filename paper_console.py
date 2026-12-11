@@ -35,7 +35,8 @@ def load(path):
 
 def load_config(c):
     if c['mode']!='offline_paper': raise ValueError('paper only')
-    capital=D(c['capital']); limits=Limits(**{k:int(v) if k=='max_age_ms' else D(v) for k,v in c['limits'].items()}); RiskEngine(limits)
+    capital=D(c['capital'])
+    limits=Limits(**{k:v if k=='max_age_ms' else D(v) for k,v in c['limits'].items()}); RiskEngine(limits)
     if not capital.is_finite() or capital<=0 or type(c['max_positions']) is not int or c['max_positions']<1 or type(c['interval']) is not int or c['interval']<1: raise ValueError('configuration')
     specs={}; rules=[]
     for i,s in c['instruments'].items():
