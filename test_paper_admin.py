@@ -9,6 +9,16 @@ from urllib.error import HTTPError
 class AdminTests(unittest.TestCase):
  def setUp(self):
   t=tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); p=Path(t.name); f=p/'config'; c=json.loads(Path('paper_config.example.json').read_text()); c['specifications_verified']=True; f.write_text(json.dumps(c)); self.a=Archive(); self.c=Admin(f,p/'state',self.a)
+ def test_malformed_pending_archive_rejects_restart(self):
+  for payload in ({},None,'',[[ 'unknown',{}]], [['fill',[]]], [['decision']]):
+   with self.subTest(payload=payload):
+    self.c.journal.write_text(json.dumps(payload))
+    with self.assertRaisesRegex(ValueError,'invalid pending archive journal'):
+     Admin(self.c.manager.path,self.c.journal.parent,self.a)
+    self.assertEqual(json.loads(self.c.journal.read_text()),payload)
+  self.c.journal.write_text('[]')
+  restored=Admin(self.c.manager.path,self.c.journal.parent,self.a)
+  self.assertEqual(restored.pending,[])
  def test_gate(self):
   self.assertRaises(ValueError,self.c.action,'start'); self.c.db_ok=True; self.c.action('start'); self.assertFalse(self.c.gate.paused)
  def test_flush(self):
