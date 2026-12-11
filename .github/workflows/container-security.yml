@@ -1,0 +1,144 @@
+name: Container security and wheel evidence
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/container-security.yml'
+      - '**/requirements*.txt'
+      - '**/Dockerfile'
+      - 'ui/package*.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: container-security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  wheels:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Resolve wheels in exact pinned runtime
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/wheels"
+          for group in engine ui; do
+            case "$group" in
+              engine) req=requirements-demo.txt;;
+              ui) req=ui/requirements.txt;;
+            esac
+            docker run --rm --platform "$PLATFORM" -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/wheels:/evidence" "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016" sh -ec '
+              python -m venv /tmp/audit
+              /tmp/audit/bin/python -m pip install --only-binary=:all: --no-cache-dir --report "/evidence/$2.json" -r "/src/$1"
+              /tmp/audit/bin/python -m pip check
+              /tmp/audit/bin/python -m pip freeze
+            ' sh "$req" "$group"
+          done
+          python - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          for group in ("engine", "ui"):
+              report = json.loads((Path(os.environ["RUNNER_TEMP"]) / "wheels" / (group + ".json")).read_text())
+              manifest = {}
+              for entry in report["install"]:
+                  metadata = entry["metadata"]
+                  digest = entry["download_info"]["archive_info"]["hashes"]["sha256"]
+                  assert re.fullmatch("[a-f0-9]{64}", digest)
+                  manifest[metadata["name"].lower()] = [metadata["version"], digest]
+              assert manifest
+              print("CONTAINER_WHEELS", os.environ["ARCH"], group, json.dumps(manifest, sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: container-wheels-${{ matrix.arch }}
+          path: ${{ runner.temp }}/wheels/
+          if-no-files-found: error
+  os-security:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+            platform: linux/amd64
+            archive: trivy_0.77.0_Linux-64bit.tar.gz
+            sha256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            platform: linux/arm64
+            archive: trivy_0.77.0_Linux-ARM64.tar.gz
+            sha256: fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify scanner binary
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/$ARCHIVE" "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/$ARCHIVE"
+          echo "$SHA256  $RUNNER_TEMP/$ARCHIVE" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$ARCHIVE" -C "$RUNNER_TEMP" trivy
+          "$RUNNER_TEMP/trivy" --version
+      - name: Build exact candidate and scan operating system packages
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/os-audit"
+          for image in "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016" "node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070" "postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"; do
+            docker pull --platform "$PLATFORM" "$image"
+          done
+          docker build --platform "$PLATFORM" -f Dockerfile -t okx-engine:os-audit .
+          docker build --platform "$PLATFORM" -f ui/Dockerfile -t okx-ui:os-audit .
+          for pair in "python|python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016" "node|node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070" "postgres|postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a" "engine|okx-engine:os-audit" "ui|okx-ui:os-audit"; do
+            label="${pair%%|*}"
+            image="${pair#*|}"
+            docker image inspect "$image" --format '{{.Id}} {{.Architecture}} {{json .RepoDigests}}' | tee "$RUNNER_TEMP/os-audit/$label.image.txt"
+            "$RUNNER_TEMP/trivy" image --image-src docker --scanners vuln --pkg-types os --list-all-pkgs --format json --output "$RUNNER_TEMP/os-audit/$label.json" --timeout 10m --exit-code 0 "$image"
+          done
+          "$RUNNER_TEMP/trivy" --version | tee "$RUNNER_TEMP/os-audit/scanner.txt"
+          python - <<'PY'
+          import collections, json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "os-audit"
+          failures = 0
+          for name in ("python", "node", "postgres", "engine", "ui"):
+              data = json.loads((root / (name + ".json")).read_text())
+              os_results = [x for x in data.get("Results", []) if x.get("Class") == "os-pkgs"]
+              assert os_results and any(x.get("Packages") for x in os_results), ("missing OS inventory", name)
+              vulns = [v for x in os_results for v in x.get("Vulnerabilities", [])]
+              counts = collections.Counter(v["Severity"] for v in vulns)
+              print("OS_SECURITY", name, json.dumps(dict(counts), sort_keys=True))
+              for v in vulns:
+                  if v["Severity"] in ("HIGH", "CRITICAL"):
+                      failures += 1
+                      print("OS_FINDING", name, v["VulnerabilityID"], v["PkgName"], v["InstalledVersion"], v.get("FixedVersion") or "NO_FIXED_VERSION", v["Severity"])
+          assert failures == 0, ("HIGH/CRITICAL OS findings", failures)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: os-security-${{ matrix.arch }}
+          path: ${{ runner.temp }}/os-audit/
+          if-no-files-found: error
