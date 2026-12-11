@@ -29,6 +29,19 @@ class ProtocolTests(unittest.TestCase):
         self.connect()
         with self.assertRaises(ValueError):self.s.receive({"arg":{"channel":"orders"},"data":[{"clOrdId":"unknown"}]})
         self.assertEqual(self.s.state,"fault")
+    def test_storage_fault_invalidates_stream_evidence(self):
+        import sqlite3
+        class BrokenLedger:
+            def entries(self):return [{"client_id":"known","id":"a"}]
+            def observe(self,ident,row):raise sqlite3.OperationalError("disk unavailable")
+        self.s.ledger=BrokenLedger()
+        self.connect()
+        cursor=self.s.cursor()
+        with self.assertRaises(sqlite3.OperationalError):
+            self.s.receive({"arg":{"channel":"orders"},"data":[{"clOrdId":"known"}]})
+        self.assertEqual(self.s.status()["state"],"fault")
+        self.assertFalse(self.s.status()["trading_enabled"])
+        with self.assertRaises(ValueError):self.s.evidence_since(cursor)
     def test_bad_login(self):
         self.s.login(Credentials("k","s","p"),1)
         with self.assertRaises(ValueError):self.s.receive({"event":"login","code":"1"})
