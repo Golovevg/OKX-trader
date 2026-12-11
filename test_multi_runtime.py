@@ -60,6 +60,17 @@ class MultiTests(unittest.TestCase):
         self.assertTrue(restored.ready())
         crashed=MultiRuntime(self.p,self.store,D(10000))
         self.assertTrue(crashed.risk.halted)
+    def test_clean_seal_rejects_nonboolean_without_mutating_checkpoint(self):
+        self.store.paused=True
+        backup=self.p.with_name(self.p.name+'.bak')
+        before=(self.p.read_bytes(),backup.read_bytes())
+        for invalid in (0,1,None,'true','false'):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    self.r.persist(clean_shutdown=invalid)
+                self.assertEqual((self.p.read_bytes(),backup.read_bytes()),before)
+                self.assertFalse(self.r.risk.halted)
+
     def test_clean_seal_rejects_open_or_halted_state(self):
         with self.assertRaises(ValueError): self.r.persist(clean_shutdown=True)
         self.enter(); self.store.paused=True
