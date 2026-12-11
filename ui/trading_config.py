@@ -11,7 +11,7 @@ Market=Literal["SPOT","MARGIN","SWAP","FUTURES"]
 Percent=Annotated[Decimal,Field(ge=0,le=100,allow_inf_nan=False,max_digits=9,decimal_places=4)]
 class MarketDraft(BaseModel):
     model_config=ConfigDict(extra="forbid")
-    enabled:bool=False
+    enabled:Annotated[bool,Field(strict=True)]=False
     weight_pct:Percent|None=None
     leverage:Annotated[Decimal,Field(ge=1,le=10,allow_inf_nan=False)]|None=None
 

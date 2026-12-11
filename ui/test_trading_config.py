@@ -23,6 +23,13 @@ class TradingConfigTests(unittest.TestCase):
         self.assertEqual(r.status_code,200);self.assertEqual(self.get()["draft"]["revision"],1)
         self.assertFalse(r.json()["trading_enabled"]);self.assertFalse(r.json()["approved"])
         self.assertEqual(self.client.post("/api/trading/config",json=d).status_code,409)
+    def test_enabled_requires_explicit_boolean(self):
+        d=self.get()["draft"]
+        for value in ("true",1,"false",0):
+            with self.subTest(value=value):
+                d["markets"]["SWAP"]["enabled"]=value
+                self.assertEqual(self.client.post("/api/trading/config",json=d).status_code,422)
+                self.assertEqual(self.get()["draft"]["revision"],0)
     def test_overallocation(self):
         d=self.get()["draft"];d["reserve_pct"]="60";d["markets"]["SWAP"].update(enabled=True,weight_pct="50")
         self.assertEqual(self.client.post("/api/trading/config",json=d).status_code,422)

@@ -4,7 +4,7 @@ from backend import app
 
 class ShellTests(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(app,client=("127.0.0.1",50000))
+        self.client = TestClient(app,base_url="http://127.0.0.1:8080",client=("127.0.0.1",50000))
 
     def test_health(self):
         r = self.client.get("/api/health")
@@ -154,6 +154,14 @@ class ShellTests(unittest.TestCase):
             self.assertEqual(remote.get("/api/engine/demo/account",headers=headers).status_code,403)
             bridge.assert_not_called(); launch.assert_not_called(); read.assert_not_called()
 
+    def test_read_bridge_rejects_untrusted_host_and_cross_site(self):
+        from unittest.mock import patch
+        with patch.dict("os.environ",{"OKX_PAPER_BRIDGE_TOKEN":"x"*40}),patch("backend.paper_bridge") as bridge:
+            for headers in ({"Host":"untrusted.example"},{"Sec-Fetch-Site":"cross-site"}):
+                for endpoint in ("/api/paper/control","/api/engine/paper/control"):
+                    self.assertEqual(self.client.get(endpoint,headers=headers).status_code,403)
+                self.assertEqual(self.client.get("/api/status",headers=headers).json()["engine"]["process_state"],"local_only")
+            bridge.assert_not_called()
     def test_monitor_bridge_local_read_only_and_invalid_response(self):
         from unittest.mock import patch
         from fastapi import HTTPException

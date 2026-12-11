@@ -151,10 +151,14 @@ def local_peer(request):
     except (ValueError,TypeError):
         return False
 
+def local_observation(request):
+    host=request.headers.get("host","")
+    return local_peer(request) and host.split(":")[0] in ("127.0.0.1","localhost") and request.headers.get("sec-fetch-site") in (None,"same-origin","none")
+
 def monitor_bridge(request):
     # The monitoring route remains read-only. Never forward a remote request to
     # the authenticated local control bridge, and never expose its token.
-    if not local_peer(request): return None,"local_only"
+    if not local_observation(request): return None,"local_only"
     if len(os.getenv("OKX_PAPER_BRIDGE_TOKEN",""))<32: return None,"not_configured"
     try: return paper_bridge(),"responding"
     except HTTPException: return None,"bridge_unconfirmed"
@@ -177,7 +181,7 @@ def demo_account(request:Request):
 @app.get("/api/engine/{mode}/control")
 def engine_control_status(mode:Literal["paper","demo","live"],request:Request):
     if mode!="paper": return {"mode":mode,"available":False,"reason":"execution_adapter_not_integrated","paused":None,"halted":None,"live_trading":False}
-    if not local_peer(request): raise HTTPException(403,"Local paper observation required")
+    if not local_observation(request): raise HTTPException(403,"Local paper observation required")
     try: return {**paper_bridge(),"available":True,"launch_supported":False}
     except HTTPException as exc:
         if exc.status_code!=503: raise
@@ -190,7 +194,7 @@ def engine_control(mode:Literal["paper","demo","live"],action:Literal["start","p
 
 @app.get("/api/paper/control")
 def paper_control_status(request:Request):
-    if not local_peer(request): raise HTTPException(403,"Local paper observation required")
+    if not local_observation(request): raise HTTPException(403,"Local paper observation required")
     return paper_bridge()
 
 @app.post("/api/paper/control/{action}")
