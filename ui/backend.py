@@ -201,11 +201,13 @@ def paper_control_status(request:Request):
 def paper_control(action:Literal["start","pause","emergency","apply","shutdown","launch"],request:Request):
     # No cross-origin or remote control; native loopback deployment only.
     host=request.headers.get("host","")
-    if not local_peer(request) or host.split(":")[0] not in ("127.0.0.1","localhost") or request.headers.get("origin")!="http://"+host or request.headers.get("x-paper-control")!="1":
+    if not local_peer(request) or host.split(":")[0] not in ("127.0.0.1","localhost") or request.headers.get("origin")!="http://"+host or request.headers.get("x-paper-control")!="1" or request.headers.get("sec-fetch-site") not in (None,"same-origin"):
         raise HTTPException(403,"Local same-origin control required")
     if action=="launch": return launch_paper()
     if action=="apply":
-        saved=load_trading_config()
+        try: saved=load_trading_config()
+        except (ValueError,TypeError,KeyError,OSError) as exc:
+            raise HTTPException(409,"Saved configuration invalid") from exc
         if not saved["allocation_complete"] or saved["draft"]["mode"]!="paper": raise HTTPException(409,"Complete saved paper configuration required")
         if request.headers.get("x-config-revision")!=str(saved["draft"]["revision"]):
             raise HTTPException(409,"Saved revision changed; reload before applying")
