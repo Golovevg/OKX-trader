@@ -1,5 +1,5 @@
 import unittest
-from portfolio_optimizer import optimize
+from portfolio_optimizer import optimize, project
 class OptimizerTests(unittest.TestCase):
     def setUp(self):
         self.r={"A":[.002+(.01 if i%2 else -.01) for i in range(40)],"B":[.001+(.02 if i%4<2 else -.02) for i in range(40)]}
@@ -63,6 +63,7 @@ class OptimizerTests(unittest.TestCase):
             for method in ("equal","risk_parity","minimum_variance","maximum_sharpe"):
                 with self.subTest(n=n,method=method):
                     r=optimize(data,method,1,.2)
+                    if method in ("minimum_variance","maximum_sharpe"): self.assertTrue(r["converged"])
                     powers={"equal":0,"risk_parity":-1,"minimum_variance":-2,"maximum_sharpe":-2}
                     target=[s**powers[method] for s in scales]
                     target=[v/sum(target) for v in target]
@@ -110,8 +111,45 @@ class OptimizerTests(unittest.TestCase):
                 w=r["weights"]
                 self.assertAlmostEqual(sum(w),1,places=7)
                 self.assertTrue(all(0<=x<=cap+1e-8 for x in w))
+                self.assertTrue(r["converged"])
                 variance,sharpe=score(w)
                 if method=="minimum_variance":
                     self.assertLessEqual(variance,min(x[0] for x in benchmark)+1e-9)
                 else:
                     self.assertGreaterEqual(sharpe,max(x[1] for x in benchmark)-1e-5)
+
+    def test_projection_against_bisection_reference(self):
+        import random
+        rng=random.Random(23)
+        for n in range(2,17):
+            for _ in range(20):
+                cap=rng.uniform(1/n,1)
+                v=[rng.uniform(-100,100) for _ in range(n)]
+                lo=min(v)-cap;hi=max(v)
+                for _ in range(80):
+                    mid=(lo+hi)/2
+                    if sum(min(cap,max(0,x-mid)) for x in v)>1:lo=mid
+                    else:hi=mid
+                expected=[min(cap,max(0,x-(lo+hi)/2)) for x in v]
+                w=project(v,cap)
+                self.assertAlmostEqual(sum(w),1,places=8)
+                for a,b in zip(w,expected):self.assertAlmostEqual(a,b,places=8)
+
+    def test_no_feasible_positive_mean(self):
+        data={"A":[.01+(.02 if i%2 else -.02) for i in range(40)],
+              "B":[-.04+(.02 if i%4<2 else -.02) for i in range(40)]}
+        with self.assertRaisesRegex(ValueError,"No feasible positive mean return"):
+            optimize(data,"maximum_sharpe",.6)
+        r=optimize(data,"maximum_sharpe",.95)
+        self.assertTrue(r["converged"])
+        self.assertGreater(r["sharpe"],0)
+
+    def test_negative_correlation_free_allocation(self):
+        a=[.002+(.01 if i%2 else -.01) for i in range(32)]
+        b=[.002-(.01 if i%2 else -.01) for i in range(32)]
+        data={"A":a,"B":a[:],"C":b}
+        for method in ("minimum_variance","maximum_sharpe"):
+            r=optimize(data,method,.8)
+            self.assertTrue(r["converged"])
+            for x,y in zip(r["weights"],(.25,.25,.5)):
+                self.assertAlmostEqual(x,y,delta=1e-5)

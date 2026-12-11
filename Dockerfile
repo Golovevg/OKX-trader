@@ -10,7 +10,7 @@ RUN pip install --require-hashes --only-binary=:all: --no-cache-dir -r /tmp/requ
 COPY --chown=10001:10001 . /app
 USER 10001:10001
 # Offline regression suite; build fails if any test fails.
-RUN python -m unittest discover -q
+RUN python -m unittest discover -v
 WORKDIR /work
 ENTRYPOINT ["python"]
 CMD ["--version"]
