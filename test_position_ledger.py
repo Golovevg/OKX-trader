@@ -34,3 +34,16 @@ class LedgerTests(unittest.TestCase):
     def test_replay(self):
         s=ExecutionSimulator(); s.submit(Order('a','BTC',1,D(2),0)); s.tick('BTC',1,D(99),D(100),D(1))
         self.assertEqual(Ledger.replay(D(1000),s).positions,Ledger.replay(D(1000),decode(encode(s))).positions)
+
+    def test_overfill_rejected_atomically_after_partial_execution(self):
+        from copy import deepcopy
+        order=Order('a','BTC',1,D(2),0)
+        self.l.apply(order,Fill('a',D('1.5'),D(100),D(1),1))
+        before=deepcopy(vars(self.l))
+        with self.assertRaisesRegex(ValueError,'Order overfill'):
+            self.l.apply(order,Fill('a',D(1),D(101),D(1),2))
+        self.assertEqual(vars(self.l),before)
+        self.l.apply(order,Fill('a',D('.5'),D(101),D(1),2))
+        self.assertEqual(self.l.positions['BTC'].quantity,D(2))
+        self.assertEqual(self.l.filled_by_order['a'],D(2))
+        self.assertEqual(self.l.fees,D(2))
