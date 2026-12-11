@@ -236,3 +236,23 @@ class RouterTests(unittest.TestCase):
         s.scan({('BTC',1000):good},{'BTC':q},3000)
         self.assertEqual(s.states[key].count,before['count']+2)
         self.assertEqual(s.states[key].prev_ts,2000)
+
+    def test_strategy_fork_preserves_values_and_isolates_all_mutable_fields(self):
+        from copy import deepcopy
+        for strategy in ('donchian','ema_trend','pullback','momentum'):
+            for count in (0,1,13,14,61):
+                with self.subTest(strategy=strategy,count=count):
+                    state=StrategyState(strategy)
+                    for row in self.rows[:count]:state.push(row)
+                    before=deepcopy(vars(state))
+                    clone=state.fork()
+                    self.assertEqual(vars(clone),before)
+                    self.assertIsNot(clone,state)
+                    mutable={k for k,v in vars(state).items() if isinstance(v,(dict,list,set))}
+                    self.assertEqual(mutable,{'params','highs','lows','closes','tr'})
+                    for k in mutable:self.assertIsNot(getattr(clone,k),getattr(state,k))
+                    row=[1000,100,101,99,100,0,0,0,'1']
+                    expected=deepcopy(state)
+                    self.assertEqual(clone.push(row),expected.push(row))
+                    self.assertEqual(vars(clone),vars(expected))
+                    self.assertEqual(vars(state),before)
