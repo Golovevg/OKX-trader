@@ -95,6 +95,14 @@ def run():
         page.set_viewport_size({"width":390,"height":844})
         expect(page.get_by_role("heading",level=1,name="Исследования")).to_be_visible()
         expect(page.get_by_role("img",name="Капитал сценария")).to_be_visible()
+        # A failed queue refresh must preserve visible observations but disable actions.
+        page.route("**/api/jobs",lambda route:route.fulfill(status=503,json={"detail":"unavailable"}))
+        expect(page.get_by_text("Очередь недоступна. Последние данные могут быть устаревшими; команды заблокированы.",exact=True)).to_be_visible(timeout=20000)
+        expect(page.get_by_role("button",name="Журнал",exact=True).first).to_be_disabled()
+        expect(page.get_by_role("img",name="Капитал сценария")).to_be_visible()
+        page.unroute("**/api/jobs")
+        expect(page.get_by_role("button",name="Журнал",exact=True).first).to_be_enabled(timeout=20000)
+        expect(page.get_by_text("Очередь недоступна. Последние данные могут быть устаревшими; команды заблокированы.",exact=True)).to_have_count(0)
         assert not errors,errors
         browser.close()
         print("Browser E2E passed: seven routes, form submission, real worker, result graph, mobile viewport.")
