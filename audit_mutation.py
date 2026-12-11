@@ -22,6 +22,19 @@ MUTATIONS = [
     ("shared_budget", "execution_sim.py", "available-=qty", "available-=D(0)", "test_execution_sim"),
     ("book_budget", "execution_sim.py", "level[1]-=take", "level[1]-=D(0)", "test_execution_sim"),
     ("checkpoint_digest", "recovery.py", "hashlib.sha256(canonical(s)).hexdigest()!=envelope['sha256']", "False", "test_recovery"),
+    ("ledger_pnl_sign", "position_ledger.py", "(fill.price-p.entry)", "(p.entry-fill.price)", "test_position_ledger"),
+    ("ledger_fee_omission", "position_ledger.py", "self.fees+=fill.fee", "self.fees+=D(0)", "test_position_ledger"),
+    ("ledger_overfill", "position_ledger.py", "if prior+fill.quantity>order.quantity:", "if False:", "test_position_ledger"),
+    ("funding_same_timestamp", "funding_reconcile.py", "if f.timestamp_ms < t and", "if f.timestamp_ms <= t and", "test_funding_reconcile"),
+    ("funding_wrong_instrument", "funding_reconcile.py", "runtime.sim.orders[f.order_id].instrument == instrument", "True", "test_funding_reconcile"),
+    ("capital_restart_unhalted", "durable_capital.py", "c.execute(\"UPDATE capital_state SET halted=1 WHERE singleton=1\")\n    @contextmanager", "c.execute(\"UPDATE capital_state SET halted=0 WHERE singleton=1\")\n    @contextmanager", "test_durable_capital"),
+    ("capital_unconfirmed_release", "durable_capital.py", "or D(row[1])!=0:raise ValueError(\"Cancellation not verified or partially filled\")", ":raise ValueError(\"Cancellation not verified or partially filled\")", "test_durable_capital"),
+    ("protection_quantity", "okx_protection.py", "D(r[\"sz\"])!=abs(p.quantity)", "False", "test_okx_ws_protection"),
+    ("protection_incomplete", "okx_protection.py", "if snapshot_complete is not True:return result(False,\"incomplete_snapshot\")", "if False:return result(False,\"incomplete_snapshot\")", "test_okx_ws_protection"),
+    ("holdout_boundary", "evaluation_protocol.py", "not start<end<=cutoff", "not start<end", "test_evaluation_protocol"),
+    ("fixed_min_trades", "evaluation_protocol.py", "len(nets)>=200", "len(nets)>=1", "test_evaluation_protocol"),
+    ("fixed_residual_position", "evaluation_protocol.py", "and not remaining", "and True", "test_evaluation_protocol"),
+    ("sharpe_grid", "portfolio_walkforward_v2.py", "if [t for t,e in rows]!=list(range(day*86400000,(day+1)*86400000,step)):", "if len(rows)!=86400000//step or rows[0][0]!=day*86400000 or rows[-1][0]!=(day+1)*86400000-step:", "test_portfolio_walkforward_v2"),
 ]
 
 def run_tests(root, module):
