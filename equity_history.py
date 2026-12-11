@@ -49,6 +49,7 @@ class EquityHistory:
     def trim(c):
         c.execute('DELETE FROM recent WHERE ts NOT IN (SELECT ts FROM recent ORDER BY ts DESC LIMIT ?)',(HISTORY_RECENT,))
     def append(self,t,e,peak):
+        if type(t) is not int or t<0 or not D(e).is_finite() or not D(peak).is_finite(): raise ValueError('invalid equity sample')
         with self.transaction() as c:
             last=c.execute('SELECT MAX(ts) FROM recent').fetchone()[0]
             if last is not None and t<=last: return False
