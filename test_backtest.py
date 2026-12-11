@@ -79,4 +79,12 @@ class BacktestTests(unittest.TestCase):
   result=simulate(r,sig,'5m',Config('swap',0,0,risk=.02),[0]*len(r))
   self.assertTrue(result['halted'])
   self.assertGreater(result['max_dd'],.15)
+ def test_noninteger_signal_rejected(self):
+  from dataclasses import replace
+  r=rows([100,100,101]); valid=[Signal(int(x[0]),1,10) for x in r]
+  for field,value in [('target',True),('target',1.0),('ts',0.0),('ts',False)]:
+   with self.subTest(field=field,value=value):
+    bad=[replace(valid[0],**{field:value}),*valid[1:]]
+    with self.assertRaisesRegex(ValueError,'invalid signal'):
+     simulate(r,bad,'5m',Config('swap',0,0),[0]*len(r))
 if __name__=='__main__': unittest.main()
