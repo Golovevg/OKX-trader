@@ -55,6 +55,12 @@ MUTATIONS = [
     ("order_observation_instrument", "order_lifecycle.py", "or record[\"instId\"]!=p[\"instId\"]", "or False", "test_order_lifecycle"),
     ("protection_crossed_stop", "okx_protection.py", "if p.quantity*(p.mark-p.stop)<=0:", "if False:", "test_okx_ws_protection"),
     ("protection_multiple_stops", "okx_protection.py", "if len(candidates)!=1:", "if not candidates:", "test_okx_ws_protection"),
+    ("finance_side_type", "financial_model.py", "type(side) is not int or side not in (-1,1)", "side not in (-1,1)", "test_financial_model"),
+    ("risk_side_type", "risk_engine.py", "type(r.side) is int and r.side in (-1,1)", "r.side in (-1,1)", "test_risk_engine"),
+    ("risk_connected_type", "risk_engine.py", "s.connected is True and", "s.connected and", "test_risk_engine"),
+    ("book_limit", "execution_sim.py", "if o.limit is not None and o.side*(p-o.limit)>0: break", "if False: break", "test_execution_sim"),
+    ("book_crossed", "execution_sim.py", "if bids[0][0]>=asks[0][0]:", "if False:", "test_execution_sim"),
+    ("book_duplicate_levels", "execution_sim.py", "if any(side*(b[0]-a[0])<=0 for a,b in zip(levels,levels[1:])):", "if False:", "test_execution_sim"),
 ]
 
 # Equivalent source anchors for the unchanged historical implementation.
