@@ -1,0 +1,6 @@
+# Independent acceptance harness — initial scope
+
+Baseline main: ec2fcb6321ffebbf1a76d9ec86fc3aa8f06e1cbb. Candidate: exact CI checkout (reported SHA).
+The parent reference uses rational numbers, signed cash flows, an exhaustive feasible lot grid, and a fixed execution schedule. No production imports in reference computation. A deterministic seed generates 64 finance, 64 ledger and 64 risk scenarios; one execution sequence and three strict-input cases are included. Engines are loaded in separate isolated subprocesses from explicit checkouts. Baseline known failures are named individually; any new mismatch or candidate failure fails CI. Numerical comparisons use relative/absolute tolerance 1e-22, never binary floats. The report records both exact SHAs and mismatches.
+
+This is scoped independent verification, not real historical qualification, a model of OKX liquidation, full portfolio/backtest parity, or a full audit. Expand with multi-instrument reservations, deeper order-book execution, funding/borrow settlement, crash/restart and mutation checks before final acceptance. The reference is test code only; no connection to trading paths. Main is not modified. No API credentials, private exchange calls or orders.

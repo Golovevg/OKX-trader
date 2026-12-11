@@ -13,6 +13,10 @@ class FinanceTests(unittest.TestCase):
     def test_margin(self):
         self.assertTrue(margin(D(1),D(100),D(81),D(5),D('.02'),D(20)).breached)
         self.assertFalse(margin(D(-1),D(100),D(81),D(5),D('.02'),D(20)).breached)
+    def test_invalid_side_type(self):
+        for side in (True,False,D(1),1.0):
+            with self.subTest(side=side):
+                with self.assertRaises(ValueError):adverse_price(side,D(99),D(100),D('.01'))
     def test_invalid(self):
         with self.assertRaises(ValueError): funding(D(1),D('NaN'),D(0))
         with self.assertRaises(ValueError): borrow_interest(D(-1),D(0),D(1))

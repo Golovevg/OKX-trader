@@ -17,6 +17,28 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -v
       - run: bash -n setup_macos.sh
+  independent-financial-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ec2fcb6321ffebbf1a76d9ec86fc3aa8f06e1cbb
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python candidate/audit_independent.py --main baseline --g1 candidate --output independent-audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-financial-audit
+          path: independent-audit.json
   engine-image:
     runs-on: ubuntu-latest
     timeout-minutes: 15
