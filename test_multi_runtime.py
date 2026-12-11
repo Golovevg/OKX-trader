@@ -280,3 +280,18 @@ class MultiTests(unittest.TestCase):
         head=history.append(None,[record_row(replace(order,filled=D(1),status='partial'))],[])
         with self.assertRaisesRegex(ValueError,'fill totals mismatch'):
             history.restore(head,{'last':{'BTC':1}},ExecutionSimulator(),Ledger(D(10000)),{})
+
+    def test_cash_index_read_failure_latches_risk_even_if_cancel_fails(self):
+        import sqlite3
+        from unittest.mock import patch
+        from runtime_cache import DiskMap
+        r=self.r
+        r.persist()
+        checkpoint=self.p.read_bytes()
+        with patch.object(DiskMap,'__contains__',side_effect=sqlite3.OperationalError('cash read failed')),patch.object(r.sim,'halt',side_effect=sqlite3.OperationalError('cancel failed')):
+            with self.assertRaisesRegex(sqlite3.OperationalError,'cash read failed'):
+                r.record_cash_events({'funding:BTC:1':{'amount':'1'}})
+        self.assertTrue(r.risk.halted)
+        self.assertEqual(r._cash_total,D(0))
+        self.assertEqual(self.p.read_bytes(),checkpoint)
+        self.assertFalse(r.submit(self.req('BTC'),D(120),0).accepted)
