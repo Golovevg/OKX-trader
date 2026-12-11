@@ -166,6 +166,7 @@ def main():
     parser.add_argument("--probe",type=Path)
     parser.add_argument("--main",type=Path)
     parser.add_argument("--g1",type=Path)
+    parser.add_argument("--expect-g1",required=False)
     parser.add_argument("--output",type=Path,default=Path("independent-audit.json"))
     args=parser.parse_args()
     if args.probe:probe(args.probe);return
@@ -175,6 +176,7 @@ def main():
     for name,path in [("main",args.main),("g1",args.g1)]:
         sha,observed=run(path,data)
         if name=="main" and sha!=BASELINE:raise ValueError("unexpected baseline SHA")
+        if name=="g1" and args.expect_g1 and sha!=args.expect_g1:raise ValueError("unexpected candidate SHA")
         failures=[k for k,v in expected.items() if k not in observed or not equal(v,observed[k])]
         unexpected=sorted(set(failures)-(KNOWN_BASELINE if name=="main" else set()))
         report["results"][name]={"sha":sha,"passed":len(expected)-len(failures),

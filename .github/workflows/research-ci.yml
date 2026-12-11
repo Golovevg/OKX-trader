@@ -24,6 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: candidate
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -33,7 +34,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python candidate/audit_independent.py --main baseline --g1 candidate --output independent-audit.json
+      - run: python candidate/audit_independent.py --main baseline --g1 candidate --expect-g1 "${{ github.event.pull_request.head.sha || github.sha }}" --output independent-audit.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
