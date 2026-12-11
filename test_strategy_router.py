@@ -215,3 +215,24 @@ class RouterTests(unittest.TestCase):
                     s.scan({('BTC',1000):incoming},{'BTC':replace(self.q,timestamp=4000)},4000)
                 self.assertEqual(s.states[key].count,before)
                 self.assertEqual(len(self.calls),calls)
+
+    def test_failed_incremental_poll_preserves_cursor_and_history(self):
+        from dataclasses import replace
+        from copy import deepcopy
+        s=Scanner(self.rt,[Rule('BTC','momentum',1000)])
+        s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+        key=('BTC','momentum',1000)
+        before=deepcopy(vars(s.states[key]))
+        history=deepcopy(s.history_cache[key])
+        calls=len(self.calls)
+        good=[[1000,100,101,99,100,0,0,0,'1'],[2000,100,101,99,100,0,0,0,'1']]
+        bad=deepcopy(good);bad[-1][2]=90
+        q=replace(self.q,timestamp=3000)
+        with self.assertRaisesRegex(ValueError,'invalid or unordered bar'):
+            s.scan({('BTC',1000):bad},{'BTC':q},3000)
+        self.assertEqual(vars(s.states[key]),before)
+        self.assertEqual(s.history_cache[key],history)
+        self.assertEqual(len(self.calls),calls)
+        s.scan({('BTC',1000):good},{'BTC':q},3000)
+        self.assertEqual(s.states[key].count,before['count']+2)
+        self.assertEqual(s.states[key].prev_ts,2000)
