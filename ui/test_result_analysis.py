@@ -21,3 +21,23 @@ class AnalysisTests(unittest.TestCase):
         self.assertNotEqual(metrics(p)["comparison_scope"],first)
         p["result"]["folds"][0]["test_start"]=True
         with self.assertRaises(ValueError):metrics(p)
+
+    def test_portfolio_daily_rejects_invalid_equity_and_timestamp_order(self):
+        from portfolio_analysis import daily
+        from copy import deepcopy
+        curve=[[i*300000,"100"] for i in range(30*288)]
+        payload={"mode":"scenario_only","result":{"initial":"100","equity":curve}}
+        self.assertEqual(len(daily(payload)),30)
+        for index,value in ((0,[0.0,"100"]),(1,[300000,"NaN"]),
+                            (2,[600000,"Infinity"]),(len(curve)-1,[curve[-1][0],"0"]),
+                            (len(curve)-1,[curve[-1][0],"-1"])):
+            with self.subTest(index=index,value=value):
+                bad=deepcopy(payload);bad["result"]["equity"][index]=value
+                with self.assertRaises(ValueError):daily(bad)
+        bad=deepcopy(payload)
+        bad["result"]["equity"][:288],bad["result"]["equity"][288:576]=bad["result"]["equity"][288:576],bad["result"]["equity"][:288]
+        with self.assertRaises(ValueError):daily(bad)
+        for value in ("NaN","Infinity","0","-1"):
+            with self.subTest(initial=value):
+                bad={**payload,"result":{**payload["result"],"initial":value}}
+                with self.assertRaises(ValueError):daily(bad)
