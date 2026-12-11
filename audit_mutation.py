@@ -35,6 +35,18 @@ MUTATIONS = [
     ("fixed_min_trades", "evaluation_protocol.py", "len(nets)>=200", "len(nets)>=1", "test_evaluation_protocol"),
     ("fixed_residual_position", "evaluation_protocol.py", "and not remaining", "and True", "test_evaluation_protocol"),
     ("sharpe_grid", "portfolio_walkforward_v2.py", "if [t for t,e in rows]!=list(range(day*86400000,(day+1)*86400000,step)):", "if len(rows)!=86400000//step or rows[0][0]!=day*86400000 or rows[-1][0]!=(day+1)*86400000-step:", "test_portfolio_walkforward_v2"),
+    ("risk_future_quote", "risk_engine.py", "0<=now-r.quote_ms<=l.max_age_ms", "now-r.quote_ms<=l.max_age_ms", "test_risk_engine"),
+    ("risk_duplicate_id", "risk_engine.py", "or r.id in self.seen:", "or False:", "test_risk_engine"),
+    ("risk_instrument_exposure", "risk_engine.py", "if any(e.instrument==r.instrument for e in existing):", "if False:", "test_risk_engine"),
+    ("risk_unconfirmed_resolution", "risk_engine.py", "if exchange_confirmed is not True:", "if False:", "test_risk_engine"),
+    ("risk_total_budget", "risk_engine.py", "s.equity*l.total_risk-sum(e.risk for e in existing)", "s.equity*l.total_risk", "test_risk_engine"),
+    ("risk_group_budget", "risk_engine.py", "s.equity*l.group_risk-sum(e.risk for e in existing if e.group==r.group)", "s.equity*l.group_risk", "test_risk_engine"),
+    ("order_terminal_conflict", "order_lifecycle.py", "if old[0] in TERMINAL and (state!=old[0] or filled!=number(old[2])):", "if False:", "test_order_lifecycle"),
+    ("order_fill_regression", "order_lifecycle.py", "if filled<number(old[2]):", "if False:", "test_order_lifecycle"),
+    ("order_stale_observation", "order_lifecycle.py", "if t<old[3]:return False", "if False:return False", "test_order_lifecycle"),
+    ("order_exchange_identity", "order_lifecycle.py", "if old[1] and oid!=old[1]:", "if False:", "test_order_lifecycle"),
+    ("recovery_unhalted", "recovery.py", "    sim.halt()\n    return sim", "    return sim", "test_recovery"),
+    ("recovery_totals", "recovery.py", "if any(totals[k]!=o.filled for k,o in sim.orders.items()):", "if False:", "test_recovery"),
 ]
 
 def run_tests(root, module):
