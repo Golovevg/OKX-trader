@@ -73,3 +73,15 @@ class ExecutionTests(unittest.TestCase):
         self.assertTrue(restored.halted)
         self.assertEqual(len(restored.orders),3)
         self.assertEqual(restored.fills,self.s.fills)
+
+    def test_book_budget_is_not_reused_after_partial_fill(self):
+        self.s.submit(Order('a','BTC',1,D(3),100))
+        self.s.submit(Order('b','BTC',1,D(3),100))
+        first=self.s.tick_book('BTC',110,[(D(99),D(8))],[(D(100),D(2)),(D(101),D(2))])
+        self.assertEqual([(f.order_id,f.quantity) for f in first],[('a',D(3)),('b',D(1))])
+        self.assertEqual(sum(f.quantity*f.price for f in first),D(402))
+        self.assertEqual(self.s.active,{'b'})
+        second=self.s.tick_book('BTC',120,[(D(99),D(8))],[(D(103),D(1))])
+        self.assertEqual([(f.order_id,f.quantity,f.price) for f in second],[('b',D(1),D(103))])
+        self.assertEqual(self.s.orders['b'].filled,D(2))
+        self.assertEqual(self.s.orders['b'].status,'partial')
