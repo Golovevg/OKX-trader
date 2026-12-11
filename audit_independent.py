@@ -280,8 +280,10 @@ def main():
     if args.bypass:
         if not args.expect_bypass:parser.error("--expect-bypass required")
         sources.insert(1,("bypass",args.bypass))
+    observations={}
     for name,path in sources:
         sha,observed=run(path,data)
+        observations[name]=observed
         if name=="main" and sha!=BASELINE:raise ValueError("unexpected baseline SHA")
         if name=="g1" and args.expect_g1 and sha!=args.expect_g1:raise ValueError("unexpected candidate SHA")
         if name=="bypass" and sha!=args.expect_bypass:raise ValueError("unexpected bypass SHA")
@@ -290,8 +292,10 @@ def main():
         report["results"][name]={"sha":sha,"passed":len(expected)-len(failures),
             "failed":failures,"unexpected":unexpected,
             "details":{k:{"expected":expected[k],"actual":observed.get(k)} for k in failures}}
-    if args.bypass and report["results"]["bypass"]["failed"]!=report["results"]["main"]["failed"]:
-        raise ValueError("test-only bypass changed baseline financial outcomes")
+    if args.bypass:
+        report["bypass_exact_observation_match"]=observations["main"]==observations["bypass"]
+        if not report["bypass_exact_observation_match"]:
+            report["results"]["bypass"]["unexpected"].append("baseline_observation_changed")
     args.output.write_text(json.dumps(report,indent=2,default=str,sort_keys=True)+"\n")
     print(args.output.read_text())
     if any(v["unexpected"] for v in report["results"].values()):raise SystemExit(1)
