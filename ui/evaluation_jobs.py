@@ -3,7 +3,7 @@ import json
 import uuid
 import time
 from datetime import datetime,timezone
-from research_jobs import job_dir,inputs,event,freeze_inputs,queue_transaction,create_job_directory
+from research_jobs import job_dir,inputs,event,freeze_inputs,queue_transaction,create_job_directory,verified_result
 from evaluation_protocol import freeze,SCENARIOS
 from okx_reference import timestamp
 
@@ -14,9 +14,9 @@ def enqueue_evaluation(ident,kind,scenario):
         c.execute("CREATE TABLE IF NOT EXISTS evaluation_seals (lock_hash TEXT PRIMARY KEY, job_id TEXT NOT NULL)")
         c.execute("CREATE TABLE IF NOT EXISTS holdout_windows (instrument TEXT NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, job_id TEXT NOT NULL, PRIMARY KEY(instrument,start_ms,end_ms))")
         c.execute("BEGIN IMMEDIATE")
-        row=c.execute("SELECT experiment_id,status FROM research_jobs WHERE id=?",(ident,)).fetchone()
+        row=c.execute("SELECT experiment_id,status,summary FROM research_jobs WHERE id=?",(ident,)).fetchone()
         if row is None or row[1]!="completed":raise ValueError("Completed validation required")
-        p=json.loads((job_dir()/ident/"result.json").read_text())
+        p=verified_result(ident,json.loads(row[2]) if row[2] else None)
         plan=json.loads(c.execute("SELECT payload FROM experiments WHERE id=?",(row[0],)).fetchone()[0])
         lock=freeze(p,holdout_end=plan["end_exclusive"]);f=lock["frozen"]
         begin=timestamp(f["holdout_start"]) if kind=="holdout" else f["validation_start_ms"]

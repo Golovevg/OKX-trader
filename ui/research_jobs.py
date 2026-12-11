@@ -259,6 +259,17 @@ def recover():
             c.execute("UPDATE research_jobs SET status=?,updated=?,message='Worker restarted' WHERE id=?",(state,time.time(),ident))
             event(c,ident,state,"Worker restarted")
 
+def verified_result(ident,summary):
+    # The committed completion summary binds the exact result bytes.
+    # Older, unsealed jobs are readable as historical observations only.
+    expected=summary.get("result_sha256") if isinstance(summary,dict) else None
+    if not isinstance(expected,str) or len(expected)!=64:
+        raise ValueError("Completed result lacks integrity seal; rerun validation")
+    raw=(job_dir()/ident/"result.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=expected:
+        raise ValueError("Completed result integrity mismatch")
+    return json.loads(raw)
+
 def run_one():
     ident=claim()
     if not ident:return False
@@ -267,6 +278,8 @@ def run_one():
         dest=job_dir()/ident
         checkpoint(ident,0,0,"loading")
         payload=research(dest/"manifest.json",dest/"result.json",progress=lambda done,total,stage:checkpoint(ident,done,total,stage))
+        with (dest/"result.json").open("rb") as result_file:
+            result_sha256=hashlib.file_digest(result_file,"sha256").hexdigest()
         r=payload["result"]
         curve=r["equity"]
         stride=max(1,(len(curve)+499)//500)
@@ -277,6 +290,7 @@ def run_one():
             summary={"mode":payload["mode"],"scenario":payload["manifest"]["evaluation"]["scenario"],"initial":str(initial),"final":str(r["final"]),"max_dd":str(r["max_dd"]),"sharpe":r["sharpe"],"halted":r["halted"],"profit_factor":str(r["profit_factor"]) if r["profit_factor"] is not None else None,"trade_count":len(r["trades"]),"folds":0,"selected_folds":0,"equity":[[t,str(v)] for t,v in sampled],"warnings":payload["warnings"]}
             summary["fixed_candidate_qualified"]=r["fixed_candidate_qualified"]
             summary["fixed_candidate_trade_count"]=r["fixed_candidate_trade_count"]
+            summary["result_sha256"]=result_sha256
             finish(ident,"completed",summary=summary)
             return True
         summary={"mode":"scenario_only","risk_pct":str(Decimal(payload["manifest"]["limits"]["risk"])*100),"initial":str(r["initial"]),"final":str(r["final"]),
@@ -285,6 +299,7 @@ def run_one():
                  "equity":[[t,str(v)] for t,v in sampled],"warnings":payload["warnings"]}
         from result_analysis import metrics
         summary.update(metrics(payload))
+        summary["result_sha256"]=result_sha256
         finish(ident,"completed",summary=summary)
     except Cancelled:
         finish(ident,"cancelled","Cancelled by operator")

@@ -1,7 +1,7 @@
 """Read full completed pre-holdout curves, require identical complete UTC days."""
 import json
 from decimal import Decimal
-from research_jobs import jobs,job_dir
+from research_jobs import jobs,verified_result
 from portfolio_optimizer import optimize
 
 def daily(payload):
@@ -22,7 +22,7 @@ def analyze(ids,method,cap,reserve):
     returns={};grid=None;period=None
     for ident in ids:
         if ident not in known:raise ValueError("Completed job required")
-        p=json.loads((job_dir()/ident/"result.json").read_text())
+        p=verified_result(ident,known[ident]["summary"])
         d=daily(p);m=p["manifest"]
         key=(m["holdout_start"],tuple(d))
         if period is not None and key!=period:raise ValueError("Nonmatching validation dates")

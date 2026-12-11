@@ -54,6 +54,8 @@ class ResearchE2E(unittest.TestCase):
         payload=json.loads((self.root/"results"/ident/"result.json").read_text())
         self.assertEqual(payload["mode"],"scenario_only")
         self.assertEqual(len(payload["inputs_sha256"]),2)
+        import hashlib
+        self.assertEqual(s["result_sha256"],hashlib.sha256((self.root/"results"/ident/"result.json").read_bytes()).hexdigest())
     def test_missing_candle_fails(self):
         self.candles(missing=True)
         self.submit()
