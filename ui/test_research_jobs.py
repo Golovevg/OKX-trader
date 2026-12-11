@@ -167,3 +167,17 @@ class ResearchJobsTests(unittest.TestCase):
                     retry(ident)
                 self.assertEqual({p.name for p in (self.root/"results").iterdir()},before)
                 self.assertEqual(next(j["status"] for j in jobs() if j["id"]==ident),"cancelled")
+
+    def test_verified_result_rejects_changed_bytes(self):
+        import hashlib
+        from research_jobs import verified_result,job_dir
+        self.prepare()
+        ident=enqueue(self.plan['id'])['id']
+        path=job_dir()/ident/'result.json'
+        raw=b'{"mode":"scenario_only","final":"100"}'
+        path.write_bytes(raw)
+        summary={'result_sha256':hashlib.sha256(raw).hexdigest()}
+        self.assertEqual(verified_result(ident,summary),json.loads(raw))
+        path.write_bytes(b'{"mode":"scenario_only","final":"200"}')
+        with self.assertRaisesRegex(ValueError,'integrity mismatch'):
+            verified_result(ident,summary)
