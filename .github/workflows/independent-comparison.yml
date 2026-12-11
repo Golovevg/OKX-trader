@@ -1,0 +1,33 @@
+name: Three-way independent financial audit
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: ec2fcb6321ffebbf1a76d9ec86fc3aa8f06e1cbb
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: g1
+          ref: db26d4a62a75414af84ae9976b255c1b083a0da5
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python candidate/audit_independent.py --main baseline --bypass candidate --expect-bypass "${{ github.event.pull_request.head.sha }}" --g1 g1 --expect-g1 "db26d4a62a75414af84ae9976b255c1b083a0da5" --output independent-comparison.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-comparison
+          path: independent-comparison.json

@@ -195,10 +195,12 @@ def retry(ident):
         row=c.execute("SELECT experiment_id,status FROM research_jobs WHERE id=?",(ident,)).fetchone()
         if row is None or row[1] not in ("failed","interrupted","cancelled"):raise ValueError("Job cannot be retried")
         if c.execute("SELECT COUNT(*) FROM research_jobs WHERE status IN ('queued','running','cancelling')").fetchone()[0]>=140:raise ValueError("Queue capacity reached")
-        new=uuid.uuid4().hex;dest=job_dir()/new;dest.mkdir(parents=True,exist_ok=False)
         original=job_dir()/ident/"manifest.json"
-        if json.loads(original.read_text()).get("evaluation",{}).get("kind")=="holdout":
-            dest.rmdir();raise ValueError("Holdout cannot be retried")
+        tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        sealed=any(c.execute("SELECT 1 FROM "+table+" WHERE job_id=?",(ident,)).fetchone() for table in ("evaluation_seals","holdout_windows") if table in tables)
+        if sealed or json.loads(original.read_text()).get("evaluation",{}).get("kind")=="holdout":
+            raise ValueError("Holdout cannot be retried")
+        new=uuid.uuid4().hex;dest=job_dir()/new;dest.mkdir(parents=True,exist_ok=False)
         shutil.copyfile(original,dest/"manifest.json")
         now=time.time()
         c.execute("INSERT INTO research_jobs VALUES (?,?,?,?,?,?,?)",(new,row[0],"queued",now,now,None,None))

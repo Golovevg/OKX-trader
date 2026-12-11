@@ -1,0 +1,35 @@
+name: Three-way mutation audit
+on: [pull_request, push]
+permissions:
+  contents: read
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: ec2fcb6321ffebbf1a76d9ec86fc3aa8f06e1cbb
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: g1
+          ref: 8ed179b540868939e43f809651be53c3ab04beaa
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r candidate/ui/requirements.txt httpx==0.28.1
+      - run: cd candidate && python -B -m unittest -v test_audit_mutation_gate
+      - run: python candidate/audit_mutation.py --main baseline --bypass candidate --g1 g1 --output mutation-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: three-way-mutation-report
+          path: mutation-report.json

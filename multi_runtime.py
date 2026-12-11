@@ -106,6 +106,8 @@ class MultiRuntime(ContinuousRuntime):
                 self.sim.halted=False
                 self.recovered=False
             try:
+                if type(t) is not int or t<=self.sim.last.get(instrument,-1) or not positive(bid) or not positive(ask) or bid>ask or not isinstance(available,D) or not available.is_finite() or available<0:
+                    raise ValueError('invalid market event')
                 status=self.store.status()
                 if status['mode']!='research':
                     self.risk.halted=True

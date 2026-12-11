@@ -26,7 +26,11 @@ class OrderTests(unittest.TestCase):
     def test_duplicate_and_old(self):
         self.l.observe("a",self.row("partially_filled","1","2"))
         self.assertFalse(self.l.observe("a",self.row("partially_filled","1","2")))
-        self.assertFalse(self.l.observe("a",self.row()))
+        try:
+            stale=self.l.observe("a",self.row())
+        except ValueError as exc:
+            self.fail("Stale observation must be ignored: "+str(exc))
+        self.assertIs(stale,False)
     def test_mismatch(self):
         r=self.row();r["instId"]="ETH-USDT-SWAP"
         with self.assertRaises(ValueError):self.l.observe("a",r)
@@ -36,3 +40,32 @@ class OrderTests(unittest.TestCase):
         result=reconcile(self.l,Client())
         self.assertFalse(result["reconciled"]);self.assertEqual(result["unresolved"],["a"])
         self.assertEqual(self.l.states()[0]["state"],"unknown")
+
+    def test_fill_regression_rejected_without_state_change(self):
+        self.assertTrue(self.l.observe("a",self.row("partially_filled","1","2")))
+        before=self.l.states()
+        with self.assertRaisesRegex(ValueError,"Fill regression"):
+            self.l.observe("a",self.row("partially_filled","0.5","3"))
+        self.assertEqual(self.l.states(),before)
+        self.assertTrue(self.l.observe("a",self.row("filled","2","3")))
+
+    def test_exchange_order_id_cannot_change(self):
+        self.assertTrue(self.l.observe("a",self.row("live","0","1")))
+        before=self.l.states()
+        changed=self.row("partially_filled","1","2")
+        changed["ordId"]="456"
+        with self.assertRaisesRegex(ValueError,"Exchange order changed"):
+            self.l.observe("a",changed)
+        self.assertEqual(self.l.states(),before)
+        self.assertTrue(self.l.observe("a",self.row("partially_filled","1","2")))
+
+    def test_stale_observation_does_not_raise_or_mutate(self):
+        self.assertTrue(self.l.observe("a",self.row("partially_filled","1","2")))
+        before=self.l.states()
+        try:
+            result=self.l.observe("a",self.row("live","0","1"))
+        except ValueError as exc:
+            self.fail("Stale observation must be ignored, not rejected: "+str(exc))
+        self.assertIs(result,False)
+        self.assertEqual(self.l.states(),before)
+        self.assertTrue(self.l.observe("a",self.row("filled","2","3")))

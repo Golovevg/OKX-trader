@@ -27,3 +27,28 @@ class ExecutionTests(unittest.TestCase):
         self.tick(110)
         with self.assertRaises(ValueError): self.tick(110)
         with self.assertRaises(ValueError): self.s.submit(self.order('b'))
+
+    def test_book_conserves_each_level_and_limit(self):
+        s=ExecutionSimulator(D('.001'))
+        s.submit(Order('a','BTC',1,D(2),0,D(100)))
+        s.submit(Order('b','BTC',1,D(3),0))
+        s.submit(Order('c','BTC',-1,D(2),0))
+        bids=[(D(99),D(1)),(D(98),D(1))]
+        asks=[(D(100),D(1)),(D(101),D(2))]
+        fills=s.tick_book('BTC',1,bids,asks)
+        self.assertEqual([(f.order_id,f.quantity,f.price,f.fee) for f in fills],
+                         [('a',D(1),D(100),D('.1')),('b',D(2),D(101),D('.202')),('c',D(2),D('98.5'),D('.197'))])
+        self.assertEqual(s.orders['a'].status,'partial')
+        self.assertEqual(s.orders['b'].status,'partial')
+        self.assertEqual(asks,[(D(100),D(1)),(D(101),D(2))])
+
+    def test_invalid_book_does_not_consume_timestamp(self):
+        s=ExecutionSimulator()
+        s.submit(Order('a','BTC',1,D(1),0))
+        for bids,asks in (([],[(D(100),D(1))]), ([(D(100),D(1))],[(D(100),D(1))]),
+                          ([(D(99),D(1))],[(D(100),D(1)),(D(100),D(1))]),
+                          ([(D(99),D(1))],[(D(100),D(0))])):
+            with self.assertRaises(ValueError):s.tick_book('BTC',1,bids,asks)
+            self.assertEqual(s.last,{})
+            self.assertEqual(s.fills,[])
+        self.assertEqual(len(s.tick_book('BTC',1,[(D(99),D(1))],[(D(100),D(1))])),1)

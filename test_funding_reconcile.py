@@ -25,3 +25,29 @@ class ReconcileTests(unittest.TestCase):
             self.assertFalse(r.cash_events)
             with self.assertRaises(ValueError): reconcile(r,'BTC',[(1,D(100),D('.001')),(1,D(100),D('.002'))],2)
             self.assertFalse(r.cash_events)
+
+    def test_settlement_excludes_same_timestamp_and_other_instruments(self):
+        from types import SimpleNamespace
+        from threading import RLock
+        from execution_sim import Order,Fill
+        # A long BTC position of 2 exists before settlement. An exit at
+        # exactly t=10 and another instrument's short must not change it.
+        orders={'a':Order('a','BTC',1,D(2),0),
+                'b':Order('b','BTC',-1,D(1),1),
+                'c':Order('c','ETH',-1,D(3),0)}
+        fills=[Fill('a',D(2),D(100),D(0),5),
+               Fill('c',D(3),D(100),D(0),6),
+               Fill('b',D(1),D(100),D(0),10)]
+        events={}
+        runtime=SimpleNamespace(lock=RLock(),sim=SimpleNamespace(orders=orders,fills=fills),
+            cash_events=events,record_cash_events=events.update,
+            account=lambda:dict(equity=D(100),free_margin=D(100)),peak=D(100),
+            risk=SimpleNamespace(limits=SimpleNamespace(drawdown=D('.15')),halted=False),
+            meta={},persist=lambda:None)
+        self.assertEqual(reconcile(runtime,'BTC',[(10,D(100),D('.01'))],10),1)
+        self.assertEqual(D(events['funding:BTC:10']['amount']),D(-2))
+        self.assertEqual(reconcile(runtime,'ETH',[(10,D(100),D('.01'))],10),1)
+        self.assertEqual(D(events['funding:ETH:10']['amount']),D(3))
+        self.assertEqual(reconcile(runtime,'BTC',[(11,D(100),D('.01'))],11),1)
+        self.assertEqual(D(events['funding:BTC:11']['amount']),D(-1))
+        self.assertEqual(reconcile(runtime,'BTC',[(10,D(100),D('.01'))],11),0)

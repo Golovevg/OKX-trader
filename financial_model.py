@@ -19,7 +19,7 @@ def execution_cost(quantity, price, fee_rate):
     return abs(check(quantity))*check(price,True)*check(fee_rate)
 
 def adverse_price(side,bid,ask,slippage):
-    if side not in (-1,1) or check(bid,True)>check(ask,True) or not D(0)<=check(slippage)<1:
+    if type(side) is not int or side not in (-1,1) or check(bid,True)>check(ask,True) or not D(0)<=check(slippage)<1:
         raise ValueError('invalid quote')
     return (ask if side==1 else bid)*(1+side*slippage)
 
