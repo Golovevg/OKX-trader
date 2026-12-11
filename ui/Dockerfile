@@ -1,9 +1,4 @@
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
-COPY docker/security/node.txt /tmp/os-security-packages.txt
-RUN apt-get update \
- && xargs -r apt-get install -y --no-install-recommends < /tmp/os-security-packages.txt \
- && dpkg-query -W -f='${Package}=${Version}\n' | sort > /usr/local/share/okx-os-packages.txt \
- && rm -rf /var/lib/apt/lists/* /tmp/os-security-packages.txt
+FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS build
 WORKDIR /src
 COPY ui/package.json ui/package-lock.json ui/tsconfig.json ui/index.html ./
 COPY ui/src ./src

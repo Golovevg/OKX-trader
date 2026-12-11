@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/container-alternatives.yml'
+      - 'ui/Dockerfile'
+      - 'docker/postgres/Dockerfile'
   workflow_dispatch:
 permissions:
   contents: read
@@ -120,6 +122,18 @@ jobs:
           docker build --platform "$PLATFORM" -f docker/postgres/Dockerfile -t okx-postgres:removal .
           for image in engine node postgres; do
             docker run --rm --platform "$PLATFORM" --user 0 --entrypoint sh "okx-$image:removal" -ec '
+              if ! command -v dpkg-query >/dev/null; then
+                apk info -vv
+                for pkg in libxml2 libssl3 libcrypto3 sqlite-libs zlib zstd-libs ncurses-libs; do
+                  if apk info -e "$pkg"; then
+                    echo "APK_REMOVAL_SIMULATION $pkg"
+                    apk del --simulate "$pkg" || true
+                    apk info -r "$pkg"
+                  fi
+                done
+                if command -v pg_config >/dev/null; then ldd "$(pg_config --bindir)/postgres"; fi
+                exit 0
+              fi
               dpkg-query -W -f="\${Package} \${Version} \${Essential}\n"
               for pkg in mount util-linux login bsdutils perl-base ncurses-bin libacl1 libsqlite3-0 libxml2 libsystemd0 libudev1 gnupg dirmngr gzip openssl zlib1g; do
                 if dpkg-query -W "$pkg" >/dev/null 2>&1; then
