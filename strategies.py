@@ -27,6 +27,15 @@ class StrategyState:
         self.highs=[]; self.lows=[]; self.closes=[]; self.tr=[]
         self.ef=self.es=self.atr=None
         self.pos=0; self.prev_ts=None; self.count=0; self.last=None
+    def fork(self):
+        """Independent mutable buffers; scalar fields and frozen Signal are immutable."""
+        clone=object.__new__(type(self))
+        clone.__dict__=self.__dict__.copy()
+        clone.params=self.params.copy()
+        for name in ('highs','lows','closes','tr'):
+            setattr(clone,name,getattr(self,name).copy())
+        return clone
+
     def push(self,row):
         strategy=self.strategy
         fast,slow,entry,exit,lookback,atr_n,atr_mult=(self.params[k] for k in ('fast','slow','entry','exit','lookback','atr_n','atr_mult'))
