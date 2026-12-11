@@ -200,3 +200,18 @@ class RouterTests(unittest.TestCase):
                 write.assert_not_called()
             restored=Scanner(self.rt,scanner.rules,checkpoint=path)
             self.assertEqual(restored.states[('BTC','momentum',1000)].last,scanner.states[('BTC','momentum',1000)].last)
+
+    def test_disconnected_history_rejected_before_kernel_update(self):
+        from dataclasses import replace
+        s=Scanner(self.rt,[Rule('BTC','momentum',1000)])
+        s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+        key=('BTC','momentum',1000)
+        before=s.states[key].count
+        calls=len(self.calls)
+        for times in ((2000,3000),(-64000,-63000)):
+            incoming=[[t,100,101,99,100,0,0,0,'1'] for t in times]
+            with self.subTest(times=times):
+                with self.assertRaisesRegex(ValueError,'history continuity lost'):
+                    s.scan({('BTC',1000):incoming},{'BTC':replace(self.q,timestamp=4000)},4000)
+                self.assertEqual(s.states[key].count,before)
+                self.assertEqual(len(self.calls),calls)
