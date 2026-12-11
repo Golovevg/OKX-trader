@@ -42,14 +42,14 @@ class EquityHistory:
             yield c
     @staticmethod
     def insert(c,t,e,peak):
-        if type(t) is not int or t<0 or not D(e).is_finite() or not D(peak).is_finite(): raise ValueError('invalid equity sample')
+        if type(t) is not int or t<0 or not D(e).is_finite() or not D(peak).is_finite() or D(peak)<=0 or D(peak)<D(e): raise ValueError('invalid equity sample')
         c.execute('INSERT INTO days VALUES (?,?,?,?) ON CONFLICT(day) DO UPDATE SET ts=excluded.ts,equity=excluded.equity,peak=excluded.peak WHERE excluded.ts>days.ts',(t//DAY_MS,t,str(e),str(peak)))
         c.execute('INSERT OR REPLACE INTO recent VALUES (?,?,?)',(t,str(e),str(peak)))
     @staticmethod
     def trim(c):
         c.execute('DELETE FROM recent WHERE ts NOT IN (SELECT ts FROM recent ORDER BY ts DESC LIMIT ?)',(HISTORY_RECENT,))
     def append(self,t,e,peak):
-        if type(t) is not int or t<0 or not D(e).is_finite() or not D(peak).is_finite(): raise ValueError('invalid equity sample')
+        if type(t) is not int or t<0 or not D(e).is_finite() or not D(peak).is_finite() or D(peak)<=0 or D(peak)<D(e): raise ValueError('invalid equity sample')
         with self.transaction() as c:
             last=c.execute('SELECT MAX(ts) FROM recent').fetchone()[0]
             if last is not None and t<=last: return False
