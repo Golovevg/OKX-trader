@@ -24,6 +24,11 @@ class ReadTests(unittest.TestCase):
         with self.assertRaises(ValueError):c.timestamp()
         c.synchronize(lambda:[{"ts":"1000000"}])
         self.assertEqual(c.timestamp(),"1970-01-01T00:16:40.000Z")
+    def test_clock_rejects_fractional_server_timestamp(self):
+        c=Clock(lambda:1000,lambda:10)
+        c.synchronize(lambda:[{"ts":"1000000"}])
+        with self.assertRaises(ValueError):c.synchronize(lambda:[{"ts":1000000.5}])
+        with self.assertRaises(ValueError):c.timestamp()
     def test_instrument(self):
         row={"instType":"SWAP","state":"live","ctType":"linear","settleCcy":"USDT","ctValCcy":"BTC","ctVal":"0.01","ctMult":"1","instId":"BTC-USDT-SWAP","lotSz":"1","minSz":"1","tickSz":"0.1"}
         self.assertEqual(parse(row,Market.SWAP,D(2),0).base_per_lot,D(".01"))
