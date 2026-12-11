@@ -3,7 +3,7 @@ import hashlib
 import json
 from decimal import Decimal as D, InvalidOperation
 from math import isfinite
-from research_jobs import jobs
+from research_jobs import jobs, verified_result
 
 def metrics(payload):
     r=payload["result"];m=payload["manifest"]
@@ -37,8 +37,20 @@ def comparison():
     for j in jobs():
         s=j["summary"]
         if j["status"]!="completed" or not s or not s.get("comparison_scope"):continue
+        # Rank only sealed validation results; recompute metrics from the sealed bytes.
+        try:
+            p=verified_result(j["id"],s)
+            if p["mode"]!="scenario_only":continue
+            computed=metrics(p)
+            r=p["result"]
+            if any(s.get(k)!=v for k,v in computed.items()):continue
+            if any(s.get(k)!=r[k] for k in ("sharpe","halted")) or D(str(s["max_dd"]))!=D(str(r["max_dd"])):continue
+            instruments=list(p["manifest"]["instruments"])
+            risk_pct=str(D(str(p["manifest"]["limits"]["risk"]))*100)
+        except (OSError,ValueError,TypeError,KeyError,ArithmeticError):
+            continue
         row={k:s.get(k) for k in ("comparison_scope","validation_start","validation_end","return_pct","max_dd","sharpe","trade_count","profit_factor","profit_factor_state","win_rate","fees","selection","halted","drawdown_limit")}
-        row.update(id=j["id"],experiment_id=j["experiment_id"],instruments=j["instruments"],risk_pct=j["risk_pct"])
+        row.update(id=j["id"],experiment_id=j["experiment_id"],instruments=instruments,risk_pct=risk_pct)
         # Persisted summaries are observations, not trusted qualification inputs.
         try:
             numeric=[D(str(row[k])) for k in ("return_pct","max_dd","drawdown_limit")]
