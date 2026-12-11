@@ -16,7 +16,10 @@ def metrics(payload):
     for name,item in sorted(m["instruments"].items()):
         paths={k:item[k] for k in ("candles","funding","calendar") if k in item}
         sources.append([name,item["spec"],item.get("borrow_per_bar"),{k:hashes.get(v) for k,v in paths.items()}])
-    scope=[sources,m["start"],m["end"],m["settings"],{k:v for k,v in m["limits"].items() if k!="risk"},payload["code_sha256"]]
+    periods=[(f["test_start"],f["test_end_exclusive"]) for f in r["folds"]]
+    if any(type(a) is not int or type(b) is not int or a<0 or a>=b for a,b in periods) or any(b>c for (_,b),(c,_) in zip(periods,periods[1:])):
+        raise ValueError("Invalid validation periods")
+    scope=["validation-periods-v2",sources,m["start"],m["end"],m.get("holdout_start"),periods,m["settings"],{k:v for k,v in m["limits"].items() if k!="risk"},payload["code_sha256"]]
     key=hashlib.sha256(json.dumps(scope,sort_keys=True,default=str).encode()).hexdigest()
     return dict(comparison_scope=key,validation_start=r["folds"][0]["test_start"] if r["folds"] else None,
                 validation_end=r["folds"][-1]["test_end_exclusive"] if r["folds"] else None,
