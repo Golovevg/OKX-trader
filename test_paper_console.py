@@ -10,6 +10,15 @@ class ConsoleTests(unittest.TestCase):
   t=tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.p=Path(t.name); self.c=json.loads(Path('paper_config.example.json').read_text()); self.c['specifications_verified']=True; self.f=self.p/'config'; self.f.write_text(json.dumps(self.c)); self.r=Console(self.f,self.p/'state')
  def test_controls(self):
   self.assertTrue(self.r.snapshot()['paused']); self.r.action('start'); self.assertFalse(self.r.snapshot()['paused']); self.r.action('pause'); self.r.action('emergency'); self.assertTrue(self.r.snapshot()['halted']); self.assertRaises(ValueError,self.r.action,'start')
+ def test_max_age_requires_exact_positive_integer(self):
+  from copy import deepcopy
+  from paper_console import load_config
+  for value in (True,15000.5,'15000',0,-1):
+   with self.subTest(value=value):
+    config=deepcopy(self.c); config['limits']['max_age_ms']=value
+    with self.assertRaises(ValueError): load_config(config)
+  config=deepcopy(self.c); config['limits']['max_age_ms']=15000
+  self.assertEqual(load_config(config)[2].max_age_ms,15000)
  def test_config(self):
   self.c['mode']='live'; self.f.write_text(json.dumps(self.c)); self.assertRaises(ValueError,load,self.f)
  def test_http(self):
