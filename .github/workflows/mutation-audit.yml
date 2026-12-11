@@ -1,0 +1,35 @@
+name: Targeted mutation audit
+on:
+  pull_request:
+    paths:
+      - 'audit_mutation.py'
+      - '.github/workflows/mutation-audit.yml'
+      - '**.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: ec2fcb6321ffebbf1a76d9ec86fc3aa8f06e1cbb
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Execute isolated mutation pilot
+        run: python candidate/audit_mutation.py --main baseline --g1 candidate --output mutation-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-report
+          path: mutation-report.json
