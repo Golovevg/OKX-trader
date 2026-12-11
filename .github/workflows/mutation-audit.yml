@@ -1,4 +1,4 @@
-name: Main bypass mutation audit
+name: Three-way mutation audit
 on: [pull_request, push]
 permissions:
   contents: read
@@ -17,12 +17,17 @@ jobs:
           path: baseline
           ref: ec2fcb6321ffebbf1a76d9ec86fc3aa8f06e1cbb
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: g1
+          ref: ce546bd27da75a58b4118d1f8bffa400550f495d
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python candidate/audit_mutation.py --main baseline --g1 candidate --output mutation-report.json
+      - run: python candidate/audit_mutation.py --main baseline --bypass candidate --g1 g1 --output mutation-report.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: main-bypass-mutation-report
+          name: three-way-mutation-report
           path: mutation-report.json
