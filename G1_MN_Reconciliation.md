@@ -91,3 +91,9 @@ Three-way mutation run 48772191753 job 149938892332: main 29/39, corrected bypas
 ## Remaining acceptance limitations
 
 Targeted mutations do not cover every changed module. In particular runtime persistence, strategy routing, research job integrity, backtest and portfolio liquidity, and UI command validation need explicit coverage assessment. Source inventory does not establish full review of every path; retain open status for M/N until evidence reconciled. Physical target Mac, historical strategy qualification and dependency audit remain separate. No merge or live/demo orders.
+
+## Checkpoint 2026-12-11 14:40 MSK — expanded targeted mutation acceptance
+
+Exact tested G1 db26d4a62a75414af84ae9976b255c1b083a0da5; bypass 3a02fe05a1dd1adb1b2aeecb5801a0ccc208d95f. Run 48774470369 job 149946661561 artifact 16517344851: main 29 killed, 10 survived, 21 unavailable anchors; bypass 46 killed, 14 unavailable anchors; G1 60 killed, zero survived, zero errors. AUD-N15–N20 confirmed. Expanded scope adds ten specifications across seven modules: multi_runtime (2), runtime_history (1), strategy_router (2), backtest (1), portfolio_v3 (1), ui/research_jobs (2), ui/backend (1). Total 18 targeted modules. 79 cumulative addressed findings/coverage corrections, not 79 production defects.
+
+Independent comparison run 48774470506 job 149946662310 artifact 16518930065: main 198/202, bypass and G1 202/202, no unexpected differences. Bypass non-Mac regression jobs and PostgreSQL passed. macOS pending. Targeted mutation acceptance for the enumerated 60 specifications is satisfied. This is not exhaustive mutation of all source lines. M source-pair evidence reconciliation remains open; N broader coverage assessment and final gate remain open. No merge or private exchange execution.
