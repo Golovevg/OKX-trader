@@ -24,6 +24,7 @@ class RouterTests(unittest.TestCase):
         with self.mock_kernel({'momentum':1}) as f:
             for _ in range(2): s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
             self.assertEqual(f.call_count,61)
+            self.assertEqual([call.args[1] for call in f.call_args_list],self.rows[:-1])
         self.assertEqual(len(self.calls),1)
     def test_nonintegral_clock_and_bar_timestamps_do_not_submit(self):
         from dataclasses import replace
