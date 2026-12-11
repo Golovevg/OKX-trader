@@ -78,3 +78,13 @@ class RiskTests(unittest.TestCase):
   self.e.resolve('a',exchange_confirmed=True)
   self.assertEqual(self.reserve(s,c),Decision(True,'reserved',D('.5')))
   self.assertEqual(sum(e.margin for e in self.e.pending.values()),D(60))
+
+ def test_wrong_side_stop_rejected_before_sizing(self):
+  for side,stop in ((1,D(105)),(-1,D(95)),(1,D(100)),(-1,D(100))):
+   with self.subTest(side=side,stop=stop):
+    engine=RiskEngine()
+    result=engine.reserve(self.s,replace(self.r,side=side,stop=stop),1000)
+    self.assertFalse(result.accepted)
+    self.assertEqual(result.reason,'invalid_order')
+    self.assertFalse(engine.pending)
+    self.assertFalse(engine.seen)
