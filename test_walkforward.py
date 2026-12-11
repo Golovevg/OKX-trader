@@ -16,6 +16,22 @@ class WalkForwardTests(unittest.TestCase):
         r=[list(x) for x in r]
         for x in r[40:]: x[1:5]=[str(float(v)*2) for v in x[1:5]]
         b=self.go(r)['folds'][0]; self.assertEqual(a['scores'],b['scores']); self.assertEqual(a['selected'],b['selected'])
+    def test_profitable_training_with_residual_position_is_ineligible(self):
+        from unittest.mock import patch
+        from strategies import Signal
+        r=rows([100,100,110,110,110,110])
+        r[2][6]='.02'
+        def targets(data,*args,**kwargs):
+            directions={0:1,300000:0,600000:1}
+            return [Signal(int(x[0]),directions.get(int(x[0]),1),10) for x in data]
+        with patch('walkforward.signals',side_effect=targets):
+            result=run(r,[0]*6,'5m',self.cfg,self.c[:1],4,2,0,1)
+        fold=result['folds'][0]; score=fold['scores'][0]
+        self.assertGreater(score['return_pct'],0)
+        self.assertEqual(score['trade_count'],1)
+        self.assertTrue(score['unclosed_position'])
+        self.assertFalse(score['eligible'])
+        self.assertIsNone(fold['selected'])
     def test_missing(self):
         with self.assertRaises(ValueError): self.go(self.r[:50]+self.r[51:])
     def test_no_candidate(self):

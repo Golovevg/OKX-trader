@@ -24,7 +24,7 @@ def run(rows, carry, bar, cfg, candidates, train, test, warmup, min_trades=3):
         scores=[]
         for i,c in enumerate(candidates):
             r=evaluate(c,a-train,a)
-            eligible=not r['halted'] and len(r['trades'])>=min_trades and r['return_pct']>0
+            eligible=not r['halted'] and r['unclosed_position'] is False and len(r['trades'])>=min_trades and r['return_pct']>0
             scores.append({'index':i,'eligible':eligible,**summary(r)})
         valid=[s for s in scores if s['eligible']]
         best=max(valid,key=lambda s:(s['return_pct'],-s['max_dd'],-s['index'])) if valid else None
