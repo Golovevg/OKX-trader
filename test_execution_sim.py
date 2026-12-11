@@ -79,7 +79,19 @@ class ExecutionTests(unittest.TestCase):
         self.s.submit(Order('b','BTC',1,D(3),100))
         first=self.s.tick_book('BTC',110,[(D(99),D(8))],[(D(100),D(2)),(D(101),D(2))])
         self.assertEqual([(f.order_id,f.quantity) for f in first],[('a',D(3)),('b',D(1))])
-        self.assertEqual(sum(f.quantity*f.price for f in first),D(402))
+        # Aggregate execution prices can be repeating decimals. Bound the
+        # reconstruction error by one ULP of the expected total, not a
+        # currency-scale tolerance. Quantities and budget remain exact.
+        from decimal import localcontext
+        with localcontext() as ctx:
+            expected=D(402)
+            ulp=D(1).scaleb(expected.adjusted()-ctx.prec+1)
+            self.assertEqual(first[0].price,D(301)/D(3))
+            self.assertEqual(first[1].price,D(101))
+            self.assertLessEqual(abs(sum(f.quantity*f.price for f in first)-expected),ulp)
+            self.assertLessEqual(abs(sum(f.fee for f in first)-expected*self.s.fee),ulp*self.s.fee)
+        from recovery import encode,decode
+        self.assertEqual(decode(encode(self.s)).fills,self.s.fills)
         self.assertEqual(self.s.active,{'b'})
         second=self.s.tick_book('BTC',120,[(D(99),D(8))],[(D(103),D(1))])
         self.assertEqual([(f.order_id,f.quantity,f.price) for f in second],[('b',D(1),D(103))])
