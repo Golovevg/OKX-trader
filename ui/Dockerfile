@@ -1,8 +1,8 @@
 FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
 WORKDIR /src
-COPY ui/package.json ui/tsconfig.json ui/index.html ./
+COPY ui/package.json ui/package-lock.json ui/tsconfig.json ui/index.html ./
 COPY ui/src ./src
-RUN npm install --no-audit --no-fund && npm run build
+RUN npm ci --no-audit --no-fund && npm run build
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 WORKDIR /app
 COPY ui/requirements.txt .
