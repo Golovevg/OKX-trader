@@ -160,7 +160,7 @@ class MultiRuntime(ContinuousRuntime):
             self._checkpoint_bytes=len(data)
             return digest
         except Exception:
-            self.sim.halt(); self.risk.halted=True; raise
+            self.risk.halted=True; self.sim.halt(); raise
     def _history_committed(self,head):
         self._history_head=head; self._saved_fills=len(self.sim.fills); self._saved_orders=len(self.sim.orders); self.sim.changed_orders.clear(); self._pending_cash.clear()
     def account(self):
@@ -171,15 +171,22 @@ class MultiRuntime(ContinuousRuntime):
     def record_cash_events(self,events):
         """One accounting path for current and historical funding settlements."""
         with self.lock:
-            for key,event in events.items():
-                if key in self.cash_events or not D(event['amount']).is_finite(): raise ValueError('invalid cash event')
+            import sqlite3
+            try:
+                for key,event in events.items():
+                    if key in self.cash_events or not D(event['amount']).is_finite(): raise ValueError('invalid cash event')
+            except sqlite3.Error:
+                self.risk.halted=True
+                try: self.sim.halt()
+                except sqlite3.Error: pass
+                raise
             try:
                 for key,event in events.items():
                     self.cash_events[key]=event
                     self._pending_cash[key]=event
                     self._cash_total+=D(event['amount'])
             except Exception:
-                self.sim.halt(); self.risk.halted=True; raise
+                self.risk.halted=True; self.sim.halt(); raise
     def accrue_funding(self,instrument,t,mark,rate):
         """Explicit settlement event; must arrive before subsequent fills."""
         with self.lock:
@@ -233,7 +240,7 @@ class MultiRuntime(ContinuousRuntime):
                 self.meta[request.instrument]=dict(entry=request.id,stop=str(request.stop),target=str(target),leverage=str(request.leverage),slippage=str(request.slippage),exit=None)
                 self.marks[request.instrument]=request.price; self.persist(); return d
             except Exception:
-                self.sim.halt(); self.risk.halted=True; raise
+                self.risk.halted=True; self.sim.halt(); raise
     def apply_signal(self,instrument,side,now):
         """Cancel incompatible entry and request exit; never reverse in one scan."""
         with self.lock:
@@ -302,4 +309,4 @@ class MultiRuntime(ContinuousRuntime):
                     for m in self.meta.values(): self.sim.cancel(m['entry'])
                 self.persist(); return fills
             except Exception:
-                self.sim.halt(); self.risk.halted=True; raise
+                self.risk.halted=True; self.sim.halt(); raise
