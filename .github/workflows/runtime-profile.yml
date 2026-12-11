@@ -19,7 +19,7 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,10 +30,12 @@ jobs:
           python benchmark_runtime.py --trades 400 --quotes 3 | tee "$RUNNER_TEMP/runtime-profile.json"
       - run: |
           set -o pipefail
-          python benchmark_reproducibility.py --trades 100 --quotes 3 --repeats 5 | tee "$RUNNER_TEMP/runtime-reproducibility.json"
+          for n in 100 200 400 800; do
+            python benchmark_reproducibility.py --trades "$n" --quotes 3 --repeats 5 | tee "$RUNNER_TEMP/runtime-reproducibility-$n.json"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: runtime-profile
           path: |
             ${{ runner.temp }}/runtime-profile.json
-            ${{ runner.temp }}/runtime-reproducibility.json
+            ${{ runner.temp }}/runtime-reproducibility-*.json
