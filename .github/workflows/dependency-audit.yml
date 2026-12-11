@@ -39,13 +39,13 @@ jobs:
             postgres) args=(-r requirements-postgres.txt);;
             browser) args=(-r requirements-browser.txt);;
           esac
-          "$p" -m pip install --report "$RUNNER_TEMP/install.json" "${args[@]}"
+          "$p" -m pip install --require-hashes --only-binary=:all: --report "$RUNNER_TEMP/install.json" "${args[@]}"
           "$p" -m pip check
           "$p" -m pip freeze | tee "$RUNNER_TEMP/resolved.txt"
           "$p" -m pip inspect > "$RUNNER_TEMP/inspect.json"
           python -m venv "$RUNNER_TEMP/repeat"
           q="$RUNNER_TEMP/repeat/bin/python"
-          "$q" -m pip install --no-cache-dir --report "$RUNNER_TEMP/repeat.json" "${args[@]}"
+          "$q" -m pip install --require-hashes --only-binary=:all: --no-cache-dir --report "$RUNNER_TEMP/repeat.json" "${args[@]}"
           "$q" -m pip check
           "$q" -m pip freeze > "$RUNNER_TEMP/repeat.txt"
           diff -u "$RUNNER_TEMP/resolved.txt" "$RUNNER_TEMP/repeat.txt"
