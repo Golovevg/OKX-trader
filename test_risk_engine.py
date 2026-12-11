@@ -59,3 +59,22 @@ class RiskTests(unittest.TestCase):
   self.assertEqual(self.reserve(replace(self.s,exposures=({},))).reason,'invalid_exposure')
   self.assertFalse(self.e.pending)
   self.assertFalse(self.e.seen)
+
+ def test_pending_margin_conservation_and_release(self):
+  # Exact reference: price 100, leverage 1, no fees/slippage,
+  # stop distance 1, risk budget .5, lot step .1.
+  # Each .5-lot reservation consumes 50 cash; only 10 remains.
+  s=replace(self.s,free_margin=D(60))
+  a=replace(self.r,price=D(100),stop=D(99),leverage=D(1),
+            fee=D(0),slippage=D(0),lot_step=D('.1'),min_lots=D('.1'))
+  b=replace(a,id='b',instrument='ETH',group='other')
+  self.assertEqual(self.reserve(s,a),Decision(True,'reserved',D('.5')))
+  self.assertEqual(self.e.pending['a'].margin,D(50))
+  self.assertEqual(self.reserve(s,b),Decision(True,'reserved',D('.1')))
+  self.assertEqual(sum(e.margin for e in self.e.pending.values()),D(60))
+  c=replace(b,id='c',instrument='SOL')
+  self.assertEqual(self.reserve(s,c).reason,'insufficient_budget')
+  self.assertNotIn('c',self.e.pending)
+  self.e.resolve('a',exchange_confirmed=True)
+  self.assertEqual(self.reserve(s,c),Decision(True,'reserved',D('.5')))
+  self.assertEqual(sum(e.margin for e in self.e.pending.values()),D(60))
