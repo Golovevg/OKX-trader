@@ -1,8 +1,7 @@
 name: PostgreSQL crash integration
 on:
   push:
-    branches:
-      - fix/g1-stabilization-20261210
+    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -10,20 +9,6 @@ jobs:
   postgres-crash:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
-        env:
-          POSTGRES_USER: ci
-          POSTGRES_PASSWORD: ci-disposable-only
-          POSTGRES_DB: crash_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U ci -d crash_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
       OKX_TEST_POSTGRES_DSN: postgresql://ci:ci-disposable-only@127.0.0.1:5432/crash_test
     steps:
@@ -33,4 +18,15 @@ jobs:
           python-version: '3.12'
       - run: |
           python -m pip install --require-hashes --only-binary=:all: -r requirements-postgres.txt
-      - run: python -m unittest -v test_postgres_crash
+      - name: Test patched PostgreSQL service
+        run: |
+          set -euo pipefail
+          docker build -f docker/postgres/Dockerfile -t okx-postgres:test .
+          docker run -d --name okx-postgres-test -p 127.0.0.1:5432:5432 -e POSTGRES_USER=ci -e POSTGRES_PASSWORD=ci-disposable-only -e POSTGRES_DB=crash_test okx-postgres:test
+          trap 'docker logs okx-postgres-test; docker rm -f okx-postgres-test' EXIT
+          for i in {1..60}; do
+            if docker exec okx-postgres-test pg_isready -U ci -d crash_test; then break; fi
+            sleep 1
+          done
+          docker exec okx-postgres-test pg_isready -U ci -d crash_test
+          python -m unittest -v test_postgres_crash

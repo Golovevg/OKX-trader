@@ -5,6 +5,8 @@ on:
       - '.github/workflows/container-security.yml'
       - '**/requirements*.txt'
       - '**/Dockerfile'
+      - 'docker/security/*.txt'
+      - 'docker/postgres/Dockerfile'
       - 'ui/package*.json'
   workflow_dispatch:
 permissions:
@@ -111,7 +113,9 @@ jobs:
           done
           docker build --platform "$PLATFORM" -f Dockerfile -t okx-engine:os-audit .
           docker build --platform "$PLATFORM" -f ui/Dockerfile -t okx-ui:os-audit .
-          for pair in "python|python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016" "node|node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070" "postgres|postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a" "engine|okx-engine:os-audit" "ui|okx-ui:os-audit"; do
+          docker build --platform "$PLATFORM" -f ui/Dockerfile --target build -t okx-node:os-audit .
+          docker build --platform "$PLATFORM" -f docker/postgres/Dockerfile -t okx-postgres:os-audit .
+          for pair in "python|python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016" "node|node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070" "postgres|postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a" "engine|okx-engine:os-audit" "ui|okx-ui:os-audit" "node-patched|okx-node:os-audit" "postgres-patched|okx-postgres:os-audit"; do
             label="${pair%%|*}"
             image="${pair#*|}"
             docker image inspect "$image" --format '{{.Id}} {{.Architecture}} {{json .RepoDigests}}' | tee "$RUNNER_TEMP/os-audit/$label.image.txt"
@@ -123,7 +127,7 @@ jobs:
           from pathlib import Path
           root = Path(os.environ["RUNNER_TEMP"]) / "os-audit"
           failures = 0
-          for name in ("python", "node", "postgres", "engine", "ui"):
+          for name in ("python", "node", "postgres", "engine", "ui", "node-patched", "postgres-patched"):
               data = json.loads((root / (name + ".json")).read_text())
               os_results = [x for x in data.get("Results", []) if x.get("Class") == "os-pkgs"]
               assert os_results and any(x.get("Packages") for x in os_results), ("missing OS inventory", name)
@@ -132,7 +136,9 @@ jobs:
               print("OS_SECURITY", name, json.dumps(dict(counts), sort_keys=True))
               for v in vulns:
                   if v["Severity"] in ("HIGH", "CRITICAL"):
-                      failures += 1
+                      # Raw upstream layers are retained as comparison evidence; gate all effective built stages.
+                      if name in ("engine", "ui", "node-patched", "postgres-patched"):
+                          failures += 1
                       print("OS_FINDING", name, v["VulnerabilityID"], v["PkgName"], v["InstalledVersion"], v.get("FixedVersion") or "NO_FIXED_VERSION", v["Severity"])
           assert failures == 0, ("HIGH/CRITICAL OS findings", failures)
           PY
