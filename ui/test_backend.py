@@ -48,6 +48,29 @@ class ShellTests(unittest.TestCase):
             bridge.assert_called_once_with("pause")
             self.assertEqual(client.post("/api/paper/control/live",headers=headers).status_code,422)
 
+    def test_control_rejects_conflicting_fetch_site(self):
+        from unittest.mock import patch
+        headers={"Origin":"http://127.0.0.1:8080","X-Paper-Control":"1"}
+        with patch("backend.paper_bridge") as bridge,patch("backend.launch_paper") as launch:
+            for site in ("cross-site","same-site","none"):
+                for action in ("start","pause","emergency","apply","shutdown","launch"):
+                    with self.subTest(site=site,action=action):
+                        r=self.client.post("/api/engine/paper/control/"+action,headers={**headers,"Sec-Fetch-Site":site})
+                        self.assertEqual(r.status_code,403)
+            bridge.assert_not_called()
+            launch.assert_not_called()
+
+    def test_control_rejects_invalid_saved_config_before_bridge(self):
+        from unittest.mock import patch
+        headers={"Origin":"http://127.0.0.1:8080","X-Paper-Control":"1","X-Config-Revision":"1","Sec-Fetch-Site":"same-origin"}
+        with patch("backend.paper_bridge") as bridge:
+            for error in (ValueError("revision mismatch"),TypeError("invalid payload"),KeyError("revision"),OSError("disk")):
+                with self.subTest(error=type(error).__name__),patch("backend.load_trading_config",side_effect=error):
+                    r=self.client.post("/api/engine/paper/control/apply",headers=headers)
+                    self.assertEqual(r.status_code,409)
+                    self.assertEqual(r.json()["detail"],"Saved configuration invalid")
+            bridge.assert_not_called()
+
     def test_engine_modes_are_isolated(self):
         from unittest.mock import patch
         with patch("backend.paper_bridge") as bridge:
