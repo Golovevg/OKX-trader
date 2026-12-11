@@ -2,6 +2,7 @@
 from continuous_runtime import *
 from risk_engine import Exposure, Limits
 from financial_model import funding
+from execution_sim import validate_book
 from recovery import checksummed, record_row
 from runtime_history import History, preview
 from runtime_cache import bind_runtime, DiskMap
@@ -264,6 +265,11 @@ class MultiRuntime(ContinuousRuntime):
             try:
                 if type(t) is not int or t<=self.sim.last.get(instrument,-1) or not positive(bid) or not positive(ask) or bid>ask or not isinstance(available,D) or not available.is_finite() or available<0:
                     raise ValueError('invalid market event')
+                if book is not None:
+                    bids,asks=validate_book(*book)
+                    if bids[0][0]!=bid or asks[0][0]!=ask:
+                        raise ValueError('book and quote mismatch')
+                    book=(bids,asks)
                 status=self.store.status()
                 if status['mode']!='research':
                     self.risk.halted=True
@@ -283,8 +289,6 @@ class MultiRuntime(ContinuousRuntime):
                     fills=self.sim.tick(instrument,t,bid,ask,available)
                 else:
                     bids,asks=book
-                    if not bids or not asks or bids[0][0]!=bid or asks[0][0]!=ask:
-                        raise ValueError('book and quote mismatch')
                     fills=self.sim.tick_book(instrument,t,bids,asks)
                 for f in fills: self.ledger.apply(self.sim.orders[f.order_id],f)
                 if m:
