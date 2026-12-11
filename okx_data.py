@@ -45,8 +45,10 @@ def collect(inst,bar,start,end,get=public_get):
         page=get('/api/v5/market/history-candles',{'instId':inst,'bar':bar,'after':str(cursor),'limit':'100'})
         if not page: break
         if any(len(r)!=9 for r in page):raise ValueError('unexpected candle schema')
-        oldest=min(epoch_ms(r[0]) for r in page)
+        stamps=[epoch_ms(r[0]) for r in page]
+        oldest=min(stamps)
         if oldest>=cursor: raise RuntimeError('pagination stalled')
+        if any(t>=cursor for t in stamps): raise ValueError('candle outside requested cursor')
         for r in page:
             if len(r)!=9: raise ValueError('unexpected candle schema')
             ts=epoch_ms(r[0])
