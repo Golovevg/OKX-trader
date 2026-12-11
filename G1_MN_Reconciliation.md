@@ -105,3 +105,17 @@ User-approved decision: original main remains immutable for the audit; PR #1 G1 
 Exact G1 8ed179b540868939e43f809651be53c3ab04beaa: standalone strict mutation run 48776984852 job 149955281933, all 60 killed, four gate unit tests passed, gate_failures []. Three-way run 48779960063 job 149965495937: original main 29/39, bypass 49/49, G1 60/60, gate_failures []. Bypass three additional corrections confirmed by shared mutation evidence. Independent run 48779960085 job 149965495869: main 198/202, bypass and G1 202/202, no unexpected differences. 82 cumulative addressed findings and coverage improvements, not 82 production defects.
 
 The eleven remaining bypass unavailable anchors are holdout_boundary, fixed_min_trades, fixed_residual_position, runtime_shutdown_type, runtime_history_count, router_revised_candle, router_history_gap, backtest_volume_bound, portfolio_volume_bound, research_result_seal, ui_control_origin. Each corresponding G1 mutation was killed in the exact standalone strict run; no exemption in G1. This establishes targeted requirement evidence, not comprehensive qualification of those components. No need to port G1-specific features into a diagnostic branch. M per-path evidence reconciliation and N final scoped acceptance still open. No merge, live or demo execution authorized by this decision.
+
+## M24/M25 verified and M24 performance evidence — 2026-12-11 15:29 MSK
+
+G1 b55434c000df29f8a15a0d43a0a1b3a99b7969dc: strict mutation run 48781203503 job 149969801362, 62/62 killed, no survivors/errors, four gate tests passed. New router_atomic_poll and runtime_cash_read_halt mutations killed. PostgreSQL run 48781203583 passed. Independent run 48781203655 job 149969802683: G1 202/202, main 198/202, no unexpected differences. 84 cumulative addressed findings and coverage improvements, not 84 production defects.
+
+M24 scanner profile run 48782296488 job 149973575700 artifact 16522330246 compares exact pre-fix G1 c1a477cfd9a8ed82b3cea6d7bf9c61a2819a97c8 with 997944add3d83740a9505a70a28dde32410db3ff. Linux x86_64, Python 3.12.16, four logical CPUs. Five fresh processes per revision per workload, 100 measured polls each, 200 bars, 4 strategies per instrument, 1/10/40 instruments. 3000 measured polls. Identical state/decision/history digests within each workload. No disk checkpoint, network or exchange effects measured.
+
+| Instruments | Median wall ms before/after | Median CPU ms before/after | Median per-run P95 ms before/after | Median peak RSS bytes before/after |
+|---:|---:|---:|---:|---:|
+| 1 | 0.234318 / 0.306297 | 0.2333325 / 0.3053355 | 0.264979 / 0.331961 | 27422720 / 27508736 |
+| 10 | 2.271174 / 3.027469 | 2.2698585 / 3.0260265 | 2.400648 / 3.359944 | 29655040 / 29958144 |
+| 40 | 9.2514315 / 13.7364935 | 9.243044 / 13.7318915 | 10.191354 / 18.69283 | 35979264 / 36855808 |
+
+Absolute overhead is small for this synthetic workload; relative CPU/wall overhead is measurable (31–49%). No target hardware or end-to-end latency threshold was agreed, so performance acceptance is not asserted. Consider specialized independent state cloning instead of generic deepcopy, retaining atomicity; requires rerun of M24 mutation and parity benchmark. Latest exact candidate 997944ad financial audit job 149973574836 passed 202/202; PostgreSQL run 48782296231 passed. Full regression CI and source evidence reconciliation remain open.
