@@ -268,3 +268,15 @@ class MultiTests(unittest.TestCase):
         self.assertFalse(restored.accrue_funding('BTC',41,D(100),D('.0001')))
         with self.assertRaises(ValueError): restored.accrue_funding('BTC',41,D(100),D('.0002'))
         self.assertEqual(len(restored.cash_events),40)
+
+    def test_history_missing_fill_rejects_validly_hashed_segment(self):
+        from runtime_history import History
+        from execution_sim import Order,ExecutionSimulator
+        from position_ledger import Ledger
+        from recovery import record_row
+        from dataclasses import replace
+        history=History(self.p.with_name('isolated'))
+        order=Order('a','BTC',1,D(2),0)
+        head=history.append(None,[record_row(replace(order,filled=D(1),status='partial'))],[])
+        with self.assertRaisesRegex(ValueError,'fill totals mismatch'):
+            history.restore(head,{'last':{'BTC':1}},ExecutionSimulator(),Ledger(D(10000)),{})
