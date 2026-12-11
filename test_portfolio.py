@@ -81,3 +81,11 @@ class PortfolioTests(unittest.TestCase):
                 s.signals['test'][0]=replace(s.signals['test'][0],**{field:value})
                 with self.assertRaisesRegex(ValueError,'invalid signal'):
                     simulate_portfolio({'BTC':s},'5m')
+
+    def test_v3_volume_participation_upper_bound(self):
+        from portfolio_v3 import simulate_portfolio
+        s=case([100,100,101],[1,1,1])
+        for bad in (D('1.0001'),D(2),D(0),D(-1)):
+            with self.subTest(participation=bad),self.assertRaisesRegex(ValueError,'invalid volume participation'):
+                simulate_portfolio({'BTC':s},'5m',volume_participation=bad)
+        self.assertIn('final',simulate_portfolio({'BTC':s},'5m',volume_participation=D(1)))
