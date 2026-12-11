@@ -7,6 +7,7 @@ fresh process, so peak RSS is independent. Results are hardware-dependent.
 import argparse
 import hashlib
 import json
+import math
 import os
 import resource
 import subprocess
@@ -66,6 +67,10 @@ def io_bytes():
         return int(values['write_bytes'])
     except (OSError,ValueError,KeyError): return None
 
+def nearest_rank_p95(values):
+    if not values: raise ValueError('empty latency sample')
+    return sorted(values)[math.ceil(.95*len(values))-1]
+
 def profile(mode,trades,quotes):
     cls=FullRewrite if mode=='full' else MultiRuntime
     with tempfile.TemporaryDirectory() as tmp:
@@ -99,7 +104,7 @@ def profile(mode,trades,quotes):
                     peak_rss_bytes=peak,write_bytes=None if before is None or after is None else after-before,
                     checkpoint_bytes=path.stat().st_size,
                     persistent_bytes=sum(p.stat().st_size for p in Path(tmp).iterdir() if p.is_file()),
-                    p95_checkpoint_ms=round(1000*delays[max(0,int(.95*len(delays))-1)],3),
+                    p95_checkpoint_ms=round(1000*nearest_rank_p95(delays),3),
                     result=json.loads(json.dumps(result,default=str)))
 
 def main():
