@@ -1,0 +1,101 @@
+name: Batch O dependency evidence
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/dependency-audit.yml'
+      - '**/requirements*.txt'
+      - 'ui/package*.json'
+      - '**/Dockerfile'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+        group: [engine, ui, test, postgres, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Resolve actual dependencies
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/target"
+          p="$RUNNER_TEMP/target/bin/python"
+          case "$GROUP" in
+            engine) args=(-r requirements-demo.txt);;
+            ui) args=(-r ui/requirements.txt);;
+            test) args=(-r ui/requirements.txt httpx==0.28.1);;
+            postgres) args=('psycopg[binary]>=3.2,<4');;
+            browser) args=(playwright==1.51.0);;
+          esac
+          "$p" -m pip install --report "$RUNNER_TEMP/install.json" "${args[@]}"
+          "$p" -m pip check
+          "$p" -m pip freeze | tee "$RUNNER_TEMP/resolved.txt"
+          "$p" -m pip inspect > "$RUNNER_TEMP/inspect.json"
+          python -m venv "$RUNNER_TEMP/auditor"
+          "$RUNNER_TEMP/auditor/bin/python" -m pip install pip-audit
+          "$RUNNER_TEMP/auditor/bin/python" -m pip freeze > "$RUNNER_TEMP/auditor.txt"
+          "$RUNNER_TEMP/auditor/bin/python" -m pip_audit --strict --no-deps --disable-pip -r "$RUNNER_TEMP/resolved.txt" --format json --output "$RUNNER_TEMP/python-audit.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: python-${{ matrix.python }}-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/install.json
+            ${{ runner.temp }}/resolved.txt
+            ${{ runner.temp }}/inspect.json
+            ${{ runner.temp }}/auditor.txt
+            ${{ runner.temp }}/python-audit.json
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - working-directory: ui
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm install --ignore-scripts --no-audit --no-fund
+          npm ls --all --json > "$RUNNER_TEMP/npm-tree.json"
+          cp package-lock.json "$RUNNER_TEMP/package-lock.json"
+          npm audit --json > "$RUNNER_TEMP/npm-audit.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: npm-dependency-evidence
+          path: |
+            ${{ runner.temp }}/npm-tree.json
+            ${{ runner.temp }}/package-lock.json
+            ${{ runner.temp }}/npm-audit.json
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          set -euo pipefail
+          for image in python:3.12-slim node:22-bookworm-slim postgres:16; do
+            echo "$image"
+            docker buildx imagetools inspect "$image"
+          done | tee "$RUNNER_TEMP/image-manifests.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image-manifest-evidence
+          path: ${{ runner.temp }}/image-manifests.txt
