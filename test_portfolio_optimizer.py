@@ -88,3 +88,30 @@ class OptimizerTests(unittest.TestCase):
                     self.assertAlmostEqual(r["correlation"][0][1],1)
                     self.assertAlmostEqual(r["correlation"][0][2],1 if data["A"]==data["C"] else -1)
                     self.assertEqual(r,optimize(data,method,1/3,.2))
+
+    def test_correlated_three_asset_grid_reference(self):
+        from statistics import mean,stdev
+        a=self.r["A"];b=self.r["B"]
+        c=[.0015+.6*(x-.002)+.4*(y-.001)+(.008 if i%8<4 else -.008)
+           for i,(x,y) in enumerate(zip(a,b))]
+        data={"A":a,"B":b,"C":c}
+        cap=.6
+        # Independently enumerate the capped simplex at 1% resolution.
+        grid=[(i/100,j/100,(100-i-j)/100)
+              for i in range(61) for j in range(61) if 0<=100-i-j<=60]
+        def score(w):
+            daily=[sum(x*y for x,y in zip(w,row)) for row in zip(*data.values())]
+            sd=stdev(daily)
+            return sd**2,mean(daily)/sd
+        benchmark=[score(w) for w in grid]
+        for method in ("minimum_variance","maximum_sharpe"):
+            with self.subTest(method=method):
+                r=optimize(data,method,cap,0)
+                w=r["weights"]
+                self.assertAlmostEqual(sum(w),1,places=7)
+                self.assertTrue(all(0<=x<=cap+1e-8 for x in w))
+                variance,sharpe=score(w)
+                if method=="minimum_variance":
+                    self.assertLessEqual(variance,min(x[0] for x in benchmark)+1e-9)
+                else:
+                    self.assertGreaterEqual(sharpe,max(x[1] for x in benchmark)-1e-5)
