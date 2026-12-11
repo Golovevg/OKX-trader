@@ -28,3 +28,9 @@ class CompoundedTests(unittest.TestCase):
         s=build_series(SPEC,r,[0]*len(r),{('5m','momentum'):{'lookback':2,'atr_n':2}})
         x=simulate_portfolio({'A':s},'5m',initial=D(85),prior_peak=D(100))
         self.assertTrue(x['halted']); self.assertEqual(x['max_dd'],D('.15')); self.assertFalse(x['trades'])
+    def test_daily_sharpe_rejects_duplicate_and_missing_interior_bar(self):
+        step=300000
+        curve=[(d*86400000+i*step,D(e)) for d,e in enumerate([100,101,103]) for i in range(288)]
+        self.assertIsNotNone(daily_sharpe(curve,D(100)))
+        curve[288+50]=curve[288+49]
+        self.assertIsNone(daily_sharpe(curve,D(100)))
