@@ -63,3 +63,10 @@ class RiskTests(unittest.TestCase):
     self.assertEqual(result.reason,'invalid_order')
     self.assertFalse(engine.pending)
     self.assertFalse(engine.seen)
+
+ def test_strict_side_and_safe_flags(self):
+  for side in (True,False,1.0,D(1),'1'):
+   self.assertEqual(RiskEngine().reserve(self.s,replace(self.r,side=side),1000).reason,'invalid_order')
+  for field in ('connected','reconciled','stops_confirmed'):
+   for value in (1,'true',D(1),None):
+    self.assertEqual(RiskEngine().reserve(replace(self.s,**{field:value}),self.r,1000).reason,'unsafe_state')
