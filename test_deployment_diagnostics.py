@@ -20,6 +20,22 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertTrue(r["capital"]["halted"])
             self.assertFalse(r["capital"]["policy_configured"])
             self.assertEqual(path.read_bytes(),before)
+    def test_invalid_halt_flag_is_not_healthy(self):
+        import sqlite3
+        with TemporaryDirectory() as t:
+            path=Path(t)/"capital.sqlite"
+            DurableCapital(path,Limits())
+            for value in (2,-1,"bad"):
+                with self.subTest(value=value),sqlite3.connect(path) as c:
+                    c.execute("UPDATE capital_state SET halted=?",(value,))
+                self.assertEqual(inspect_db(path)["state"],"invalid_state")
+    def test_readonly_workspace_not_ready(self):
+        from unittest.mock import patch
+        with TemporaryDirectory() as t:
+            with patch("deployment_diagnostics.os.access",return_value=False):
+                r=report(t)
+            self.assertIn("workspace_not_writable",r["issues"])
+            self.assertFalse(r["deployment_preflight_ok"])
     def test_corrupt_database(self):
         with TemporaryDirectory() as t:
             p=Path(t)/"bad.sqlite";p.write_text("invalid sqlite")

@@ -17,6 +17,7 @@ def inspect_db(path):
         # not used because a running database may have WAL changes.
         with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=2)) as c:
             c.execute("PRAGMA query_only=ON")
+            c.execute("BEGIN")
             tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             result={"state":"ok" if c.execute("PRAGMA quick_check(1)").fetchone()[0]=="ok" else "integrity_error"}
             required={"capital_state","capital_reservations","intents","order_state","order_events"}
@@ -25,8 +26,9 @@ def inspect_db(path):
             if "capital_state" in tables:
                 r=c.execute("SELECT policy IS NOT NULL,halted FROM capital_state WHERE singleton=1").fetchone()
                 if r is None:return {"state":"schema_incomplete","missing_state":True}
+                if type(r[1]) is not int or r[1] not in (0,1):return {"state":"invalid_state"}
                 result["policy_configured"]=bool(r[0])
-                result["halted"]=bool(r[1]) if r else None
+                result["halted"]=bool(r[1])
             if "capital_reservations" in tables:
                 result["held_reservations"]=c.execute("SELECT count(*) FROM capital_reservations WHERE state='held'").fetchone()[0]
             if "order_state" in tables:
@@ -45,6 +47,7 @@ def report(workspace):
     free=shutil.disk_usage(root).free if exists else None
     issues=[]
     if not exists:issues.append("workspace_missing")
+    elif not os.access(root,os.W_OK):issues.append("workspace_not_writable")
     for name in names:
         if not folders[name]:issues.append("missing:"+name)
     if db["state"]!="ok":issues.append("capital_db:"+db["state"])

@@ -19,6 +19,17 @@ class DockerPaperTests(unittest.TestCase):
             with exclusive_state(d):
                 pass
 
+    def test_native_and_container_share_state_lock(self):
+        from paper_console import exclusive_state as native
+        with tempfile.TemporaryDirectory() as d:
+            for first,second in ((native,exclusive_state),(exclusive_state,native)):
+                with first(d):
+                    with self.assertRaises(RuntimeError):
+                        with second(d):
+                            self.fail("second writer acquired the state")
+                with second(d):
+                    pass
+
     def test_reject_unverified_config(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)
