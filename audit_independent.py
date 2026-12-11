@@ -100,6 +100,8 @@ def reference(data):
     out["margin_settle"][1]=[F("2.02"),F(0),F("154.41456"),F(0),F("54.21456"),True]
     out["book_depth"] = [["a",F(3),F(302,3),F(302,1000)],["b",F(1),F(101),F(101,1000)],["c",F(2),F(197,2),F(197,1000)]]
     out["checkpoint"] = [True,"cancelled",F(1),True,True,True]
+    out["portfolio_pair"] = [F(101),F(1),F(0),F(0),{},[["A",F(1,20),F(1,2)],["B",F(1,20),F(1,2)]]]
+    out["process_crash"] = [True,True,"cancelled",F(1),1]
     return out
 
 def probe(root):
@@ -190,6 +192,52 @@ def probe(root):
         except ValueError: v.append(True)
         else: v.append(False)
         out["checkpoint"]=v
+    from portfolio_v3 import Instrument,Series,simulate_portfolio
+    from strategies import Signal
+    spec=Instrument("swap","g",D(".0001"),D(".0001"),D(1),D(0),D(0),D(3))
+    def series(prices,side):
+        rows=[[str(i*300000),str(p),str(D(p)+D(".1")),str(D(p)-D(".1")),str(p),"1","1","1","1"] for i,p in enumerate(prices)]
+        return Series(spec,rows,{"fixed":[Signal(i*300000,side,10) for i in range(len(rows))]},[0]*len(rows))
+    p=simulate_portfolio({"B":series([100,100,90],-1),"A":series([100,100,110],1)},"5m")
+    out["portfolio_pair"]=[p["final"],sum(t["net"] for t in p["trades"]),p["fees"],p["carry"],p.get("unclosed_positions",{}),[[t["instrument"],t["quantity"],t["net"]] for t in p["trades"]]]
+    # Kill a separate writer at the atomic replace boundary, after fsync of the
+    # temporary new snapshot but before publishing it. Recovery must see old state.
+    import signal,select
+    with TemporaryDirectory() as tmp:
+        path=Path(tmp)/"crash.json"
+        child_code = """
+import sys,time,os
+from decimal import Decimal as D
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+from execution_sim import ExecutionSimulator,Order
+from recovery import save
+path=Path(sys.argv[2])
+sim=ExecutionSimulator(D('.001'))
+sim.submit(Order('x','BTC',1,D(2),0))
+sim.tick('BTC',1,D(99),D(100),D(1))
+save(path,sim)
+sim.tick('BTC',2,D(99),D(100),D(1))
+original=os.replace
+def barrier(src,dst):
+    if Path(dst)==path:
+        print('READY',flush=True)
+        time.sleep(60)
+    return original(src,dst)
+os.replace=barrier
+save(path,sim)
+"""
+        child=subprocess.Popen([sys.executable,"-I","-B","-u","-c",child_code,str(root),str(path)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        try:
+            if not select.select([child.stdout],[],[],15)[0] or child.stdout.readline().strip()!="READY":
+                raise RuntimeError("crash barrier failed")
+            child.kill()
+            killed=child.wait(timeout=10)==-signal.SIGKILL
+            recovered,source=restore(path)
+            out["process_crash"]=[killed,source==path and recovered.halted,recovered.orders["x"].status,recovered.orders["x"].filled,len(recovered.fills)]
+        finally:
+            if child.poll() is None: child.kill();child.wait(timeout=10)
+            child.stdout.close();child.stderr.close()
     print(json.dumps(out,default=str,sort_keys=True,allow_nan=False))
 
 def equal(expected, actual):
