@@ -112,6 +112,16 @@ def snapshot(directory=None, now_ms=None):
         result["checkpoint_state"]="invalid"
     try:
         h=read_json(root/"equity_history.json")
-        result["equity_history"]=[{"timestamp":t,"equity":number(e),"peak":number(p)} for t,e,p in h if type(t) is int and t<=now_ms and (result["timestamp"] is None or t<=result["timestamp"])][-500:]
+        if not isinstance(h,list): raise ValueError("invalid equity history")
+        samples=[]
+        previous=-1
+        for t,e,p in h:
+            equity,peak=number(e),number(p)
+            if type(t) is not int or t<=previous or Decimal(peak)<=0 or Decimal(peak)<Decimal(equity):
+                raise ValueError("invalid equity history sample")
+            previous=t
+            if t<=now_ms and (result["timestamp"] is None or t<=result["timestamp"]):
+                samples.append({"timestamp":t,"equity":equity,"peak":peak})
+        result["equity_history"]=samples[-500:]
     except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError,IndexError): pass
     return result
