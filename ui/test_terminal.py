@@ -63,6 +63,21 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(s["state"],"invalid")
         self.assertIsNone(s["fills"])
         self.assertIsNone(s["account"])
+    def test_checksummed_but_invalid_report_rejected(self):
+        self.report()
+        report=json.loads((self.root/"report.json").read_text())
+        report.update(snapshot_version=1,peak="100",fills=[])
+        fill={"order_id":"a","instrument":"BTC","side":1,"quantity":"1","price":"100","fee":"0.1","timestamp_ms":99}
+        for changes in ({"account":{}},{"peak":"99"},{"fills":[{**fill,"quantity":"-1"}]},
+                        {"fills":[{**fill,"side":True}]},{"fills":[{**fill,"fee":"-1"}]},
+                        {"fills":[{**fill,"order_id":""}]}):
+            with self.subTest(changes=changes):
+                invalid={**report,**changes}
+                invalid["snapshot_sha256"]=envelope(invalid)["sha256"]
+                self.write("report.json",invalid)
+                self.assertEqual(snapshot(self.root,1001000)["state"],"invalid")
+        self.write("state.json",envelope({"version":True,"sim":""}))
+        self.assertEqual(snapshot(self.root,1001000)["checkpoint_state"],"invalid")
     def test_legacy_report_does_not_mix_checkpoint(self):
         self.report()
         sim=envelope({"version":1,"orders":[],"fills":[]})

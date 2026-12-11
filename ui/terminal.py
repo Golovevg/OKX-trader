@@ -18,7 +18,7 @@ def read_json(path, limit=32*1024*1024):
 def verified(envelope,versions=(1,)):
     s=envelope["state"]
     raw=json.dumps(s,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
-    if s["version"] not in versions or hashlib.sha256(raw).hexdigest()!=envelope["sha256"]:
+    if type(s["version"]) is not int or s["version"] not in versions or hashlib.sha256(raw).hexdigest()!=envelope["sha256"]:
         raise ValueError("invalid checksum")
     return s
 
@@ -27,6 +27,17 @@ def number(value):
     d=Decimal(str(value))
     if not d.is_finite(): raise ValueError("invalid number")
     return str(d)
+
+def fill_view(f, cutoff):
+    if (type(f["timestamp_ms"]) is not int or not 0<=f["timestamp_ms"]<=cutoff
+        or type(f["side"]) is not int or f["side"] not in (-1,1)
+        or any(not isinstance(f[k],str) or not f[k] for k in ("order_id","instrument"))):
+        raise ValueError("invalid fill")
+    quantity,price,fee=(number(f[k]) for k in ("quantity","price","fee"))
+    if Decimal(quantity)<=0 or Decimal(price)<=0 or Decimal(fee)<0:
+        raise ValueError("invalid fill amounts")
+    return {"order_id":f["order_id"],"instrument":f["instrument"],"side":f["side"],
+            "quantity":quantity,"price":price,"fee":fee,"timestamp_ms":f["timestamp_ms"]}
 
 def snapshot(directory=None, now_ms=None):
     root=Path(directory or os.environ.get("OKX_PAPER_READ_DIR","/paper-read"))
@@ -51,6 +62,7 @@ def snapshot(directory=None, now_ms=None):
         if r["mode"]!="offline_paper" or type(t) is not int or t<0 or t>now_ms:
             raise ValueError("invalid report identity or timestamp")
         account={k:number(v) for k,v in r["account"].items() if k in {"equity","free_margin","used_margin","realized","unrealized","fees","cash_adjustments","capital","margin"}}
+        if "equity" not in account:raise ValueError("missing equity")
         positions=[{"instrument":k,"quantity":number(v)} for k,v in r["positions"].items() if Decimal(number(v))!=0]
         audit=[{"order_id":str(x[0]),"reason":str(x[1])} for x in r["audit"][-100:]]
         if type(r["halted"]) is not bool: raise ValueError("invalid halted")
@@ -58,11 +70,10 @@ def snapshot(directory=None, now_ms=None):
         if paused is not None and type(paused) is not bool: raise ValueError("invalid paused")
         fills=None
         if coherent:
-            fills=[]
-            for f in r["fills"]:
-                if type(f["timestamp_ms"]) is not int or not 0<=f["timestamp_ms"]<=t or type(f["side"]) is not int or f["side"] not in (-1,1): raise ValueError("invalid fill")
-                fills.append({"order_id":str(f["order_id"]),"instrument":str(f["instrument"]),"side":f["side"],"quantity":number(f["quantity"]),"price":number(f["price"]),"fee":number(f["fee"]),"timestamp_ms":f["timestamp_ms"]})
-            number(r["peak"])
+            if not isinstance(r["fills"],list) or len(r["fills"])>100:raise ValueError("invalid fill preview")
+            fills=[fill_view(f,t) for f in r["fills"]]
+            peak=Decimal(number(r["peak"]))
+            if peak<=0 or peak<Decimal(account["equity"]):raise ValueError("invalid peak")
         age=(now_ms-t)/1000
         result.update(state="fresh" if age<=120 else "stale",timestamp=t,age_seconds=age,
                       account=account,positions=positions,audit=audit,halted=r["halted"],paused=paused,
@@ -89,11 +100,7 @@ def snapshot(directory=None, now_ms=None):
             sim=verified(json.loads(s["sim"]))
             orders={x["id"]:x for x in sim["orders"]}
             recent=[dict(**f,instrument=orders[f["order_id"]]["instrument"],side=orders[f["order_id"]]["side"]) for f in sim["fills"][-100:]]
-        for f in recent:
-            fills.append({"order_id":f["order_id"],"instrument":f["instrument"],
-                          "side":f["side"],"quantity":number(f["quantity"]),
-                          "price":number(f["price"]),"fee":number(f["fee"]),
-                          "timestamp_ms":f["timestamp_ms"]})
+        fills=[fill_view(f,now_ms) for f in recent]
         result.update(checkpoint_state="checksum_ok",checkpoint_format=s["version"])
         if result["state"] in ("fresh","stale") and report_checkpoint is not None:
             result["checkpoint_match"]=report_checkpoint==checkpoint["sha256"]
