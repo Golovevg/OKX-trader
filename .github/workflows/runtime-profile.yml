@@ -4,6 +4,11 @@ on:
     branches: [fix/g1-stabilization-20261210]
     paths:
       - benchmark_runtime.py
+      - benchmark_reproducibility.py
+      - test_benchmark_reproducibility.py
+      - runtime_cache.py
+      - runtime_telemetry.py
+      - recovery.py
       - .github/workflows/runtime-profile.yml
       - multi_runtime.py
       - runtime_history.py
@@ -23,7 +28,12 @@ jobs:
       - run: |
           set -o pipefail
           python benchmark_runtime.py --trades 400 --quotes 3 | tee runtime-profile.json
+      - run: |
+          set -o pipefail
+          python benchmark_reproducibility.py --trades 100 --quotes 3 --repeats 5 | tee runtime-reproducibility.json
       - uses: actions/upload-artifact@v4
         with:
           name: runtime-profile
-          path: runtime-profile.json
+          path: |
+            runtime-profile.json
+            runtime-reproducibility.json
