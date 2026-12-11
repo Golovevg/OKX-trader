@@ -1,0 +1,19 @@
+name: G1-019 retrospective harness
+on:
+  push:
+    branches: ['research/g1-019-fixed-20261212']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixed-evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_g1_019_fixed test_evaluation_protocol
+      - run: python -c "from g1_019_fixed import engine_evidence; print(len(engine_evidence('9c5d03e1fb534081c6a6ed5bab6439eb71e9d463')))"

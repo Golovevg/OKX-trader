@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "scope": "retrospective_validation_only",
+  "engine_revision": "9c5d03e1fb534081c6a6ed5bab6439eb71e9d463",
+  "archive_start": "2024-01-01T00:00:00Z",
+  "evaluation_start": "2024-02-01T00:00:00Z",
+  "evaluation_end": "2025-01-01T00:00:00Z",
+  "instruments": [
+    "BTC-USDT-SWAP",
+    "ETH-USDT-SWAP",
+    "SOL-USDT-SWAP"
+  ],
+  "candidates": [
+    {
+      "id": "donchian",
+      "bar": "1H",
+      "strategy": "donchian",
+      "params": {
+        "entry": 20,
+        "exit": 10,
+        "atr_n": 14,
+        "atr_mult": 2
+      }
+    },
+    {
+      "id": "ema_trend",
+      "bar": "1H",
+      "strategy": "ema_trend",
+      "params": {
+        "fast": 50,
+        "slow": 200,
+        "atr_n": 14,
+        "atr_mult": 2
+      }
+    },
+    {
+      "id": "momentum",
+      "bar": "1H",
+      "strategy": "momentum",
+      "params": {
+        "lookback": 60,
+        "atr_n": 14,
+        "atr_mult": 2
+      }
+    },
+    {
+      "id": "pullback",
+      "bar": "1H",
+      "strategy": "pullback",
+      "params": {
+        "fast": 50,
+        "slow": 200,
+        "atr_n": 14,
+        "atr_mult": 2
+      }
+    }
+  ],
+  "initial": "100",
+  "limits": {
+    "risk": "0.005",
+    "total_risk": "0.02",
+    "group_risk": "0.01",
+    "drawdown": "0.15",
+    "leverage": "3",
+    "max_age_ms": 15000
+  },
+  "scenarios": [
+    "baseline",
+    "fee_2x",
+    "slippage_2x",
+    "slippage_3x",
+    "carry_2x",
+    "combined"
+  ],
+  "criteria": {
+    "min_trades": 200,
+    "min_profit_factor": "1.5",
+    "min_sharpe": 1
+  },
+  "final_holdout": "not_reserved_not_accessed"
+}
