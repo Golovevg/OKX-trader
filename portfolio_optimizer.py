@@ -23,6 +23,7 @@ def optimize(returns,method,cap=1.,reserve=.2):
     if t<30 or any(len(x)!=t or any(not isfinite(y) or y<=-1 for y in x) for x in xs):raise ValueError("Need at least 30 aligned finite daily returns")
     mu=[mean(x) for x in xs]
     c=[[sum((a-mu[i])*(b-mu[j]) for a,b in zip(xs[i],xs[j]))/(t-1) for j in range(n)] for i in range(n)]
+    if any(not isfinite(v) for v in mu) or any(not isfinite(v) for row in c for v in row):raise ValueError("Nonfinite portfolio moments")
     if any(c[i][i]<=1e-16 for i in range(n)):raise ValueError("Zero variance series")
     corr=[[c[i][j]/sqrt(c[i][i]*c[j][j]) for j in range(n)] for i in range(n)]
     # Small diagonal regularization stabilizes singular covariance.
@@ -69,7 +70,9 @@ def optimize(returns,method,cap=1.,reserve=.2):
     equity=peak=1.;dd=0.
     for r in daily:
         equity*=1+r;peak=max(peak,equity);dd=max(dd,1-equity/peak)
-    vol=sqrt(sum((r-mean(daily))**2 for r in daily)/(t-1))
+    daily_mean=mean(daily)
+    vol=sqrt(sum((r-daily_mean)**2 for r in daily)/(t-1))
     cw=matvec(c,w);var=dot(w,cw)
     rc=[w[i]*cw[i]/var for i in range(n)] if var>0 else None
-    return dict(method=method,names=names,weights=w,capital_weights=[(1-reserve)*a for a in w],reserve=reserve,correlation=corr,risk_contributions=rc,converged=converged,days=t,annualized_volatility=vol*sqrt(365),sharpe=mean(daily)/vol*sqrt(365) if vol else None,return_pct=(equity-1)*100,max_drawdown=dd,mode="in_sample_daily_rebalanced_scenario",portfolio_risk_verified=False)
+    if not all(isfinite(v) for v in (*w,equity,dd,vol,var)) or (rc is not None and not all(isfinite(v) for v in rc)) or not isfinite((equity-1)*100) or (vol and not isfinite(daily_mean/vol*sqrt(365))):raise ValueError("Nonfinite portfolio result")
+    return dict(method=method,names=names,weights=w,capital_weights=[(1-reserve)*a for a in w],reserve=reserve,correlation=corr,risk_contributions=rc,converged=converged,days=t,annualized_volatility=vol*sqrt(365),sharpe=daily_mean/vol*sqrt(365) if vol else None,return_pct=(equity-1)*100,max_drawdown=dd,mode="in_sample_daily_rebalanced_scenario",portfolio_risk_verified=False)
