@@ -34,6 +34,23 @@ def run():
         page.get_by_role("button",name="Разрешить входы").click()
         expect(page.get_by_text("Результат не подтверждён. Проверьте состояние перед повтором.",exact=True)).to_be_visible()
         page.unroute_all()
+        # Mock only validation summaries and optimizer response. Changing the
+        # reserve must invalidate the displayed allocation, not relabel old weights.
+        job_ids=["a"*32,"b"*32]
+        jobs=[{"id":i,"status":"completed","instruments":[name],"risk_pct":"0.5","evaluation":None,"summary":{"mode":"scenario_only","result_sha256":"a"*64}} for i,name in zip(job_ids,("BTC-USDT","ETH-USDT"))]
+        jobs.append({"id":"c"*32,"status":"completed","instruments":["SOL-USDT"],"risk_pct":"0.5","evaluation":"holdout","summary":{"mode":"holdout_scenario","result_sha256":"b"*64}})
+        page.route("**/api/jobs",lambda route:route.fulfill(json=jobs))
+        page.route("**/api/portfolios/optimize",lambda route:route.fulfill(json={"names":job_ids,"weights":[.5,.5],"capital_weights":[.4,.4],"reserve":.2,"correlation":[[1,.2],[.2,1]],"risk_contributions":[.5,.5],"converged":True,"return_pct":2,"max_drawdown":.01,"sharpe":1.1,"days":30}))
+        page.get_by_role("navigation",name="Разделы").get_by_role("link",name="Портфели",exact=True).click()
+        page.get_by_role("checkbox",name="BTC-USDT · 0.5% · aaaaaaaa").check()
+        page.get_by_role("checkbox",name="ETH-USDT · 0.5% · bbbbbbbb").check()
+        expect(page.get_by_role("checkbox",name="SOL-USDT · 0.5% · cccccccc")).to_have_count(0)
+        page.get_by_role("button",name="Рассчитать веса").click()
+        expect(page.get_by_text("aaaaaaaa · 40.00% капитала · 40.00 USDT",exact=True)).to_be_visible()
+        page.get_by_role("slider").press("ArrowRight")
+        expect(page.get_by_text("Резерв изменён. Рассчитайте веса повторно.",exact=True)).to_be_visible()
+        expect(page.get_by_text("aaaaaaaa · 40.00% капитала · 40.00 USDT",exact=True)).to_have_count(0)
+        page.unroute_all()
         page.get_by_role("navigation",name="Разделы").get_by_role("link",name="Исследования",exact=True).click()
         page.get_by_label("Название",exact=True).fill("Browser synthetic")
         page.get_by_label("Объект",exact=True).select_option("momentum")
