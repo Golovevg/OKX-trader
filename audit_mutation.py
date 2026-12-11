@@ -120,9 +120,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--main", type=Path, required=True)
     parser.add_argument("--g1", type=Path, required=True)
+    parser.add_argument("--bypass", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    report = {name:audit(root) for name,root in (("main",args.main),("g1",args.g1))}
+    sources = [("main",args.main),("g1",args.g1)]
+    if args.bypass is not None:
+        sources.insert(1,("bypass",args.bypass))
+    report = {name:audit(root) for name,root in sources}
     args.output.write_text(json.dumps(report,indent=2))
     for name,data in report.items():
         print(name,data["revision"],[(r["id"],r["status"]) for r in data["results"]])
