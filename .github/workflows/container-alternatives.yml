@@ -120,12 +120,12 @@ jobs:
           docker build --platform "$PLATFORM" -f docker/postgres/Dockerfile -t okx-postgres:removal .
           for image in engine node postgres; do
             docker run --rm --platform "$PLATFORM" --user 0 --entrypoint sh "okx-$image:removal" -ec '
-              dpkg-query -W -f="${Package} ${Version} ${Essential}\n"
+              dpkg-query -W -f="\${Package} \${Version} \${Essential}\n"
               for pkg in mount util-linux login bsdutils perl-base ncurses-bin libacl1 libsqlite3-0 libxml2 libsystemd0 libudev1 gnupg dirmngr gzip openssl zlib1g; do
                 if dpkg-query -W "$pkg" >/dev/null 2>&1; then
                   echo "REMOVAL_SIMULATION $pkg"
                   apt-get -s purge "$pkg" || true
-                  dpkg-query -W -f="${Package} essential=${Essential} depends=${Depends}\n" "$pkg"
+                  dpkg-query -W -f="\${Package} essential=\${Essential} depends=\${Depends}\n" "$pkg"
                 fi
               done
               echo "MINIZIP_CHECK"
