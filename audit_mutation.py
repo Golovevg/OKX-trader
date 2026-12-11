@@ -69,7 +69,7 @@ MUTATIONS = [
     ("backtest_volume_bound", "backtest.py", "not 0<cfg.volume_participation<=1", "not 0<cfg.volume_participation", "test_backtest"),
     ("portfolio_volume_bound", "portfolio_v3.py", "if not 0<volume_participation<=1:", "if not 0<volume_participation:", "test_portfolio"),
     ("research_result_seal", "ui/research_jobs.py", "if hashlib.sha256(raw).hexdigest()!=expected:", "if False:", "ui.test_research_jobs"),
-    ("research_holdout_retry", "ui/research_jobs.py", "if sealed or json.loads(original.read_text()).get(\"evaluation\",{}).get(\"kind\")==\"holdout\":", "if False:", "ui.test_evaluation_jobs"),
+    ("research_holdout_retry", "ui/research_jobs.py", "if sealed or json.loads(original.read_text()).get(\"evaluation\",{}).get(\"kind\")==\"holdout\":", "if False:", "ui.test_research_jobs"),
     ("ui_control_origin", "ui/backend.py", "or request.headers.get(\"origin\")!=\"http://\"+host", "or False", "ui.test_backend"),
 ]
 
