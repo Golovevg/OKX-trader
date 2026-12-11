@@ -89,6 +89,11 @@ class History:
                 self.restore_cash(data,cash_events)
                 for raw in data['orders']:
                     o=decode_order(raw)
+                    prior=sim.orders.get(o.id)
+                    if prior is not None:
+                        identity=('instrument','side','quantity','submitted_ms','limit')
+                        if any(getattr(prior,k)!=getattr(o,k) for k in identity) or o.filled<prior.filled or (prior.status in ('filled','cancelled') and o!=prior):
+                            raise ValueError('inconsistent order history')
                     sim.orders[o.id]=o
                     if o.status in ('open','partial'): sim.active.add(o.id)
                     else: sim.active.discard(o.id)

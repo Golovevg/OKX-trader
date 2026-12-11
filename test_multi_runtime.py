@@ -156,6 +156,19 @@ class MultiTests(unittest.TestCase):
         again=MultiRuntime(self.p,self.store,D(10000))
         self.assertEqual(again.sim.fills,self.r.sim.fills)
 
+    def test_history_cannot_rewrite_prior_order_identity(self):
+        from recovery import checksummed,atomic_write,record_row
+        self.enter(); self.r.persist()
+        original=MultiRuntime.read_envelope(self.p)
+        raw=record_row(self.r.sim.orders['BTC'])
+        for changes in ({'submitted_ms':1},{'instrument':'OTHER'},{'quantity':'999','status':'partial'}):
+            with self.subTest(changes=changes):
+                head=self.r.history.append(original['history_head'],[{**raw,**changes}],[])
+                atomic_write(self.p,checksummed({**original,'history_head':head})[0])
+                restored=MultiRuntime(self.p,self.store,D(10000))
+                self.assertTrue(restored.risk.halted)
+                self.assertEqual(MultiRuntime.read_envelope(self.p),original)
+                self.assertEqual(restored.ledger.positions,self.r.ledger.positions)
     def test_history_head_corruption_recovers_previous_checkpoint(self):
         import json,sqlite3
         self.enter()
