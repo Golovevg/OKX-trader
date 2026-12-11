@@ -73,3 +73,11 @@ class PortfolioTests(unittest.TestCase):
             self.assertGreaterEqual(len(r['exit_fills']),2)
             self.assertAlmostEqual(r['trades'][0]['net'],sum(t['net'] for t in r['exit_fills']),places=20)
             self.assertAlmostEqual(r['final']-100,sum(t['net'] for t in r['trades']),places=20)
+    def test_v3_noninteger_signal_rejected(self):
+        from portfolio_v3 import simulate_portfolio
+        for field,value in [('target',True),('target',1.0),('ts',0.0),('ts',False)]:
+            with self.subTest(field=field,value=value):
+                s=case([100,100,101],[1,1,1])
+                s.signals['test'][0]=replace(s.signals['test'][0],**{field:value})
+                with self.assertRaisesRegex(ValueError,'invalid signal'):
+                    simulate_portfolio({'BTC':s},'5m')
