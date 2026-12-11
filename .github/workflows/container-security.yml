@@ -6,6 +6,7 @@ on:
       - '**/requirements*.txt'
       - '**/Dockerfile'
       - 'docker/security/*.txt'
+      - 'docker/security/*.py'
       - 'docker/postgres/Dockerfile'
       - 'ui/package*.json'
   workflow_dispatch:
@@ -44,7 +45,7 @@ jobs:
               engine) req=requirements-demo.txt;;
               ui) req=ui/requirements.txt;;
             esac
-            docker run --rm --platform "$PLATFORM" -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/wheels:/evidence" "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016" sh -ec '
+            docker run --rm --platform "$PLATFORM" -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/wheels:/evidence" "python:3.12-alpine@sha256:f78d4aeebc7903c6a445e7480e2d765dc0f67e6d235564e66f1f556172e60612" sh -ec '
               python -m venv /tmp/audit
               /tmp/audit/bin/python -m pip install --require-hashes --only-binary=:all: --no-cache-dir --report "/evidence/$2.json" -r "/src/$1"
               /tmp/audit/bin/python -m pip check
@@ -122,6 +123,7 @@ jobs:
             "$RUNNER_TEMP/trivy" image --image-src docker --scanners vuln --pkg-types os --list-all-pkgs --format json --output "$RUNNER_TEMP/os-audit/$label.json" --timeout 10m --exit-code 0 "$image"
           done
           "$RUNNER_TEMP/trivy" --version | tee "$RUNNER_TEMP/os-audit/scanner.txt"
+          python docker/security/alpine_secdb_check.py "$RUNNER_TEMP/os-audit" "$PLATFORM"
           python - <<'PY'
           import collections, json, os
           from pathlib import Path

@@ -1,3 +1,3 @@
-# Verified wheels: Linux CPython 3.11/3.12 x86-64; runtime 3.12 AMD64/ARM64 where applicable.
+# Verified glibc and qualified musl runtime wheels: Linux CPython 3.11/3.12 x86-64; runtime 3.12 AMD64/ARM64 where applicable.
 # Other platforms require independently qualified hashes. See G1_Dependency_Wheel_Evidence.json.
-websockets==15.0.1 --hash=sha256:64dee438fed052b52e4f98f76c5790513235efaa1ef7f3f2192c392cd7c91b65 --hash=sha256:8dd8327c795b3e3f219760fa603dcae1dcc148172290a8ab15158cf85a953413 --hash=sha256:e8b56bdcdb4505c8078cb6c7157d9811a85790f2f2b3632c7d1462ab5783d215
+websockets==15.0.1 --hash=sha256:64dee438fed052b52e4f98f76c5790513235efaa1ef7f3f2192c392cd7c91b65 --hash=sha256:8dd8327c795b3e3f219760fa603dcae1dcc148172290a8ab15158cf85a953413 --hash=sha256:e8b56bdcdb4505c8078cb6c7157d9811a85790f2f2b3632c7d1462ab5783d215 --hash=sha256:d5f6b181bb38171a8ad1d6aa58a67a6aa9d4b38d0f8c5f496b9e42561dfc62fe --hash=sha256:3be571a8b5afed347da347bfcf27ba12b069d9d7f42cb8c7028b5e98bbb12597
