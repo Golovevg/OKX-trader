@@ -47,3 +47,15 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.l.positions['BTC'].quantity,D(2))
         self.assertEqual(self.l.filled_by_order['a'],D(2))
         self.assertEqual(self.l.fees,D(2))
+
+    def test_duplicate_partial_fill_with_remaining_capacity(self):
+        from copy import deepcopy
+        order=Order('a','BTC',1,D(4),0)
+        fill=Fill('a',D(1),D(100),D(1),1)
+        self.l.apply(order,fill)
+        before=deepcopy(vars(self.l))
+        with self.assertRaisesRegex(ValueError,'invalid or duplicate fill'):
+            self.l.apply(order,fill)
+        self.assertEqual(vars(self.l),before)
+        self.l.apply(order,Fill('a',D(1),D(100),D(1),2))
+        self.assertEqual(self.l.positions['BTC'].quantity,D(2))
