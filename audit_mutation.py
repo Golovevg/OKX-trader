@@ -144,10 +144,10 @@ def audit(source):
     return dict(revision=revision, results=rows)
 
 BYPASS_UNAVAILABLE = frozenset({
-    "holdout_boundary", "fixed_min_trades", "fixed_residual_position", "sharpe_grid",
-    "runtime_shutdown_type", "runtime_stale_tick", "runtime_history_count",
+    "holdout_boundary", "fixed_min_trades", "fixed_residual_position",
+    "runtime_shutdown_type", "runtime_history_count",
     "router_revised_candle", "router_history_gap", "backtest_volume_bound",
-    "portfolio_volume_bound", "research_result_seal", "research_holdout_retry",
+    "portfolio_volume_bound", "research_result_seal",
     "ui_control_origin",
 })
 
