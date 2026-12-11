@@ -47,6 +47,30 @@ MUTATIONS = [
     ("order_exchange_identity", "order_lifecycle.py", "if old[1] and oid!=old[1]:", "if False:", "test_order_lifecycle"),
     ("recovery_unhalted", "recovery.py", "    sim.halt()\n    return sim", "    return sim", "test_recovery"),
     ("recovery_totals", "recovery.py", "if any(totals[k]!=o.filled for k,o in sim.orders.items()):", "if False:", "test_recovery"),
+    ("ledger_duplicate_fill", "position_ledger.py", "key in self.seen or fill.order_id!=order.id", "False or fill.order_id!=order.id", "test_position_ledger"),
+    ("ledger_reversal", "position_ledger.py", "if abs(delta)>abs(p.quantity):", "if False:", "test_position_ledger"),
+    ("funding_conflicting_rate", "funding_reconcile.py", "if any(D(old['inputs'][k]) != D(event['inputs'][k]) for k in ('mark','rate')) or D(old['amount']) != D(event['amount']):", "if False:", "test_funding_reconcile"),
+    ("risk_leverage_cap", "risk_engine.py", "1<=r.leverage<=l.leverage", "1<=r.leverage", "test_risk_engine"),
+    ("risk_stop_direction", "risk_engine.py", "r.side*(r.price-r.stop)>0", "r.side*(r.price-r.stop)!=0", "test_risk_engine"),
+    ("order_observation_instrument", "order_lifecycle.py", "or record[\"instId\"]!=p[\"instId\"]", "or False", "test_order_lifecycle"),
+    ("protection_crossed_stop", "okx_protection.py", "if p.quantity*(p.mark-p.stop)<=0:", "if False:", "test_okx_ws_protection"),
+    ("protection_multiple_stops", "okx_protection.py", "if len(candidates)!=1:", "if not candidates:", "test_okx_ws_protection"),
+    ("finance_side_type", "financial_model.py", "type(side) is not int or side not in (-1,1)", "side not in (-1,1)", "test_financial_model"),
+    ("risk_side_type", "risk_engine.py", "type(r.side) is int and r.side in (-1,1)", "r.side in (-1,1)", "test_risk_engine"),
+    ("risk_connected_type", "risk_engine.py", "s.connected is True and", "s.connected and", "test_risk_engine"),
+    ("book_limit", "execution_sim.py", "if o.limit is not None and o.side*(p-o.limit)>0: break", "if False: break", "test_execution_sim"),
+    ("book_crossed", "execution_sim.py", "if bids[0][0]>=asks[0][0]:", "if False:", "test_execution_sim"),
+    ("book_duplicate_levels", "execution_sim.py", "if any(side*(b[0]-a[0])<=0 for a,b in zip(levels,levels[1:])):", "if False:", "test_execution_sim"),
+    ("runtime_shutdown_type", "multi_runtime.py", "if type(clean_shutdown) is not bool:", "if False:", "test_multi_runtime"),
+    ("runtime_stale_tick", "multi_runtime.py", "or t<=self.sim.last.get(instrument,-1)", "or False", "test_multi_runtime"),
+    ("runtime_history_count", "runtime_history.py", "if any(ledger.filled_by_order.get(k,D(0))!=o.filled for k,o in sim.orders.items()):", "if False:", "test_multi_runtime"),
+    ("router_revised_candle", "strategy_router.py", "if t in incoming and tuple(x)!=incoming[t]:", "if False:", "test_strategy_router"),
+    ("router_history_gap", "strategy_router.py", "if max(incoming)<last or min(incoming)>last+r.interval_ms:", "if False:", "test_strategy_router"),
+    ("backtest_volume_bound", "backtest.py", "not 0<cfg.volume_participation<=1", "not 0<cfg.volume_participation", "test_backtest"),
+    ("portfolio_volume_bound", "portfolio_v3.py", "if not 0<volume_participation<=1:", "if not 0<volume_participation:", "test_portfolio"),
+    ("research_result_seal", "ui/research_jobs.py", "if hashlib.sha256(raw).hexdigest()!=expected:", "if False:", "ui.test_research_jobs"),
+    ("research_holdout_retry", "ui/research_jobs.py", "if sealed or json.loads(original.read_text()).get(\"evaluation\",{}).get(\"kind\")==\"holdout\":", "if False:", "ui.test_research_jobs"),
+    ("ui_control_origin", "ui/backend.py", "or request.headers.get(\"origin\")!=\"http://\"+host", "or False", "ui.test_backend"),
 ]
 
 # Equivalent source anchors for the unchanged historical implementation.
@@ -56,7 +80,7 @@ BASELINE_ALTERNATIVES = {
 }
 
 def run_tests(root, module):
-    env = dict(os.environ, PYTHONPATH=str(root), PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join((str(root),str(root/"ui"))), PYTHONDONTWRITEBYTECODE="1")
     try:
         p = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", module],
                            cwd=root, env=env, stdout=subprocess.PIPE,
@@ -85,6 +109,9 @@ def audit(source):
             row = dict(id=ident, path=path, module=module)
             rows.append(row)
             target = root/path
+            if not target.is_file():
+                row["status"] = "anchor_unavailable"
+                continue
             original = target.read_text()
             row["source_sha256"] = hashlib.sha256(original.encode()).hexdigest()
             if original.count(old) != 1 and ident in BASELINE_ALTERNATIVES:
@@ -116,20 +143,51 @@ def audit(source):
                 target.write_text(original)
     return dict(revision=revision, results=rows)
 
+BYPASS_UNAVAILABLE = frozenset({
+    "holdout_boundary", "fixed_min_trades", "fixed_residual_position", "sharpe_grid",
+    "runtime_shutdown_type", "runtime_stale_tick", "runtime_history_count",
+    "router_revised_candle", "router_history_gap", "backtest_volume_bound",
+    "portfolio_volume_bound", "research_result_seal", "research_holdout_retry",
+    "ui_control_origin",
+})
+
+def gate_failures(report):
+    expected={m[0] for m in MUTATIONS}
+    failures=[]
+    if not {"main","g1"} <= report.keys() or set(report)-{"main","g1","bypass"}:
+        failures.append("invalid branch inventory")
+    for name,data in report.items():
+        rows=data["results"]
+        if len(rows)!=len(expected) or {r["id"] for r in rows}!=expected:
+            failures.append(name+": invalid mutation inventory")
+        for r in rows:
+            status=r["status"]
+            if name=="main":
+                ok=status in ("killed","survived","anchor_unavailable")
+            elif name=="bypass" and r["id"] in BYPASS_UNAVAILABLE:
+                ok=status in ("anchor_unavailable","killed")
+            else:
+                ok=status=="killed"
+            if not ok: failures.append(name+":"+r["id"]+":"+status)
+    return failures
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--main", type=Path, required=True)
     parser.add_argument("--g1", type=Path, required=True)
+    parser.add_argument("--bypass", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    report = {name:audit(root) for name,root in (("main",args.main),("g1",args.g1))}
+    sources = [("main",args.main),("g1",args.g1)]
+    if args.bypass is not None:
+        sources.insert(1,("bypass",args.bypass))
+    report = {name:audit(root) for name,root in sources}
+    failures=gate_failures(report)
     args.output.write_text(json.dumps(report,indent=2))
+    print("gate_failures", failures)
     for name,data in report.items():
         print(name,data["revision"],[(r["id"],r["status"]) for r in data["results"]])
-    # Pilot is diagnostic: survivors and noncomparable anchors are published.
-    # Infrastructure/control failures are never accepted.
-    return int(any(r["status"] in ("error","timeout","baseline_failed")
-                   for data in report.values() for r in data["results"]))
+    return int(bool(gate_failures(report)))
 
 if __name__ == "__main__":
     sys.exit(main())
