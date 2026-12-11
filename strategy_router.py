@@ -34,6 +34,14 @@ class Quote:
     base_per_lot: D
     leverage: D
 
+def exact_bar_time(value):
+    # Signed integer offsets remain supported by deterministic local fixtures.
+    if type(value) is int:return value
+    if isinstance(value,str):
+        digits=value[1:] if value.startswith('-') else value
+        if digits.isascii() and digits.isdecimal():return int(value)
+    raise ValueError('invalid bar timestamp')
+
 class Scanner:
     MAX_HISTORY_ROWS = 10000
     def __init__(self, runtime, rules, checkpoint=None):
@@ -100,9 +108,10 @@ class Scanner:
             history=[tuple(x) for x in stream["history"]]
             if not history or len(history)>self.MAX_HISTORY_ROWS or any(len(x)!=9 or str(x[8])!='1' for x in history):
                 raise ValueError('invalid strategy checkpoint history')
-            if any(int(b[0])-int(a[0])!=r.interval_ms for a,b in zip(history,history[1:])):
+            timestamps=[exact_bar_time(x[0]) for x in history]
+            if any(b-a!=r.interval_ms for a,b in zip(timestamps,timestamps[1:])):
                 raise ValueError('invalid strategy checkpoint continuity')
-            if type(data['count']) is not int or data['count']<len(history) or data['prev_ts']!=int(history[-1][0]):
+            if type(data['count']) is not int or data['count']<len(history) or type(data['prev_ts']) is not int or data['prev_ts']!=timestamps[-1]:
                 raise ValueError('invalid strategy checkpoint cursor')
             last=Signal(**data['last'])
             if last.ts!=data['prev_ts'] or last.target!=data['pos'] or last.target not in (-1,0,1):
@@ -127,6 +136,7 @@ class Scanner:
             raise ValueError('invalid strategy checkpoint deduplication')
 
     def scan(self, histories, quotes, now):
+        if type(now) is not int or now<0:raise ValueError('invalid scan clock')
         # Old bar keys cannot become eligible again under the freshness gate.
         self.seen={k for k in self.seen if now-k[3]<2*k[2]}
         candidates = {}
@@ -135,14 +145,15 @@ class Scanner:
             rows = histories.get((r.instrument,r.interval_ms), [])
             q = quotes.get(r.instrument)
             if not rows or q is None: continue
-            if not 0 <= now-q.timestamp <= self.runtime.risk.limits.max_age_ms or not positive(q.bid) or not positive(q.ask) or q.bid > q.ask: continue
+            if type(q.timestamp) is not int or q.timestamp<0 or not 0 <= now-q.timestamp <= self.runtime.risk.limits.max_age_ms or not positive(q.bid) or not positive(q.ask) or q.bid > q.ask: continue
             # Validate and materialize each candle stream once per poll. Rules
             # share this immutable history; their indicator cursors remain independent.
             source=(r.instrument,r.interval_ms)
             if source not in prepared:
-                closed=[x for x in rows if int(x[0])+r.interval_ms<=now]
-                incoming={int(x[0]):tuple(x) for x in closed}
-                if len(incoming)!=len(closed) or any(str(x[8])!='1' for x in closed):
+                stamped=[(exact_bar_time(x[0]),x) for x in rows]
+                closed=[(t,x) for t,x in stamped if t+r.interval_ms<=now]
+                incoming={t:tuple(x) for t,x in closed}
+                if len(incoming)!=len(closed) or any(len(x)!=9 or str(x[8])!='1' for _,x in closed):
                     raise ValueError('invalid closed history')
                 ordered=tuple(x for _,x in sorted(incoming.items()))
                 if any(int(b[0])-int(a[0])!=r.interval_ms for a,b in zip(ordered,ordered[1:])):

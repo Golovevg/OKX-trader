@@ -25,6 +25,22 @@ class RouterTests(unittest.TestCase):
             for _ in range(2): s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
             self.assertEqual(f.call_count,61)
         self.assertEqual(len(self.calls),1)
+    def test_nonintegral_clock_and_bar_timestamps_do_not_submit(self):
+        from dataclasses import replace
+        s=Scanner(self.rt,[Rule('BTC','momentum',1000)])
+        for bad in (True,0.5,'0.5'):
+            rows=[list(x) for x in self.rows];rows[-2][0]=bad
+            with self.subTest(timestamp=bad),self.mock_kernel({'momentum':1}):
+                with self.assertRaises(ValueError):s.scan({('BTC',1000):rows},{'BTC':self.q},1000)
+                self.assertFalse(s.states)
+                self.assertFalse(self.calls)
+        for bad in (True,1000.5):
+            s.scan({('BTC',1000):self.rows},{'BTC':replace(self.q,timestamp=bad)},1001)
+            with self.assertRaises(ValueError):s.scan({('BTC',1000):self.rows},{'BTC':self.q},bad)
+        self.assertFalse(self.calls)
+        with self.mock_kernel({'momentum':1}):
+            s.scan({('BTC',1000):self.rows},{'BTC':self.q},1000)
+        self.assertEqual(len(self.calls),1)
     def test_conflict(self):
         s=Scanner(self.rt,[Rule('BTC','momentum',1000),Rule('BTC','donchian',1000)])
         with self.mock_kernel({'momentum':1,'donchian':-1}):
