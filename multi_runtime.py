@@ -121,6 +121,7 @@ class MultiRuntime(ContinuousRuntime):
             return digest
         finally: self.telemetry.checkpoint(started,success,self._checkpoint_bytes)
     def _persist(self,*,clean_shutdown=False):
+        if type(clean_shutdown) is not bool: raise ValueError('invalid shutdown seal')
         if clean_shutdown and (self.store.status().get('paused') is not True or self.risk.halted or self.sim.halted or self.meta or self.marks or self.risk.pending or any(p.quantity for p in self.ledger.positions.values()) or self.sim.active or not self.healthy_account()):
             raise ValueError('clean shutdown requires paused flat healthy engine')
         try:
