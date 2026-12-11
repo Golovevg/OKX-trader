@@ -18,6 +18,8 @@ class Admin(Dashboard):
         self.manager=ConfigManager(self,config,archive,get)
         self.journal=Path(directory)/'pending_events.json'
         self.pending=json.loads(self.journal.read_text()) if self.journal.exists() else []
+        if not isinstance(self.pending,list) or any(not isinstance(row,(list,tuple)) or len(row)!=2 or row[0] not in ('fill','decision') or not isinstance(row[1],dict) for row in self.pending):
+            raise ValueError('invalid pending archive journal')
         self.audit_session=self.cycle.scanner.journal.session
         self.audit_seen=self.cycle.scanner.journal.acknowledged()
         self.fill_offset=0
