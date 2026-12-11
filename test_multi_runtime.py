@@ -33,6 +33,17 @@ class MultiTests(unittest.TestCase):
                 self.assertTrue(restored.risk.halted)
                 self.assertEqual(restored.ledger.positions,self.r.ledger.positions)
                 self.assertEqual(MultiRuntime.read_envelope(self.p),original)
+    def test_stale_trigger_does_not_create_exit(self):
+        self.assertTrue(self.r.submit(self.req('BTC'),D(120),0).accepted)
+        self.r.tick('BTC',1,D(99),D(100),D(1))
+        with self.assertRaises(ValueError):
+            self.r.tick('BTC',1,D(80),D(81),D(1))
+        self.assertIsNone(self.r.meta['BTC']['exit'])
+        self.assertNotIn('exit:BTC',self.r.sim.orders)
+        self.assertTrue(self.r.risk.halted)
+        self.assertTrue(self.r.sim.halted)
+        self.assertEqual(self.r.ledger.positions['BTC'].quantity,D(1))
+
     def test_limit(self):
         self.r.max_positions=1; self.assertTrue(self.r.submit(self.req('BTC'),D(120),0).accepted); self.assertFalse(self.r.submit(self.req('ETH'),D(120),0).accepted)
 
