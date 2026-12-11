@@ -29,6 +29,16 @@ def validate_new_order(order):
     if not order.id or not order.instrument or type(order.side) is not int or order.side not in (-1,1) or not positive(order.quantity) or (order.limit is not None and not positive(order.limit)) or type(order.submitted_ms) is not int or order.submitted_ms<0 or order.status!='open' or order.filled!=0:
         raise ValueError('invalid order')
 
+def validate_book(bids,asks):
+    bids=tuple(bids); asks=tuple(asks)
+    for side,levels in ((-1,bids),(1,asks)):
+        if not levels or any(not positive(p) or not positive(q) for p,q in levels):
+            raise ValueError('invalid book level')
+        if any(side*(b[0]-a[0])<=0 for a,b in zip(levels,levels[1:])):
+            raise ValueError('unordered or duplicate book level')
+    if bids[0][0]>=asks[0][0]: raise ValueError('crossed or locked book')
+    return bids,asks
+
 class ExecutionSimulator:
     def __init__(self, fee=D('.0005'), latency_ms=0):
         if not isinstance(fee,D) or not fee.is_finite() or not 0<=fee<1 or type(latency_ms) is not int or latency_ms<0:
@@ -62,13 +72,7 @@ class ExecutionSimulator:
 
     def tick_book(self,instrument,timestamp_ms,bids,asks):
         """Consume visible levels once per snapshot; one aggregate fill per order/event."""
-        bids=tuple(bids); asks=tuple(asks)
-        for side,levels in ((-1,bids),(1,asks)):
-            if not levels or any(not positive(p) or not positive(q) for p,q in levels):
-                raise ValueError('invalid book level')
-            if any(side*(b[0]-a[0])<=0 for a,b in zip(levels,levels[1:])):
-                raise ValueError('unordered or duplicate book level')
-        if bids[0][0]>=asks[0][0]: raise ValueError('crossed or locked book')
+        bids,asks=validate_book(bids,asks)
         return self._execute(instrument,timestamp_ms,bids[0][0],asks[0][0],D(0),{-1:[list(x) for x in bids],1:[list(x) for x in asks]})
 
     def _execute(self,instrument,timestamp_ms,bid,ask,available,book):
