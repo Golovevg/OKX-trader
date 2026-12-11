@@ -16,7 +16,14 @@ class FinanceTests(unittest.TestCase):
     def test_invalid_side_type(self):
         for side in (True,False,D(1),1.0):
             with self.subTest(side=side):
-                with self.assertRaises(ValueError):adverse_price(side,D(99),D(100),D('.01'))
+                try:
+                    adverse_price(side,D(99),D(100),D('.01'))
+                except ValueError:
+                    pass
+                except TypeError as exc:
+                    self.fail("Invalid side must be rejected before arithmetic: "+str(exc))
+                else:
+                    self.fail("Invalid side was accepted")
     def test_invalid(self):
         with self.assertRaises(ValueError): funding(D(1),D('NaN'),D(0))
         with self.assertRaises(ValueError): borrow_interest(D(-1),D(0),D(1))
