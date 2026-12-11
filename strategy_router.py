@@ -182,8 +182,7 @@ class Scanner:
             else:
                 ordered_new=ordered
             if ordered_new:
-                from copy import deepcopy
-                state=deepcopy(state)
+                state=state.fork()
                 for x in ordered_new:
                     state.push(x)
             staged_states[stream]=state
