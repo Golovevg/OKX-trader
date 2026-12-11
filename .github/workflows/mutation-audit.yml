@@ -26,7 +26,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r candidate/ui/requirements.txt httpx==0.28.1
+      - run: python -m pip install -r candidate/ui/requirements-test.txt
       - run: cd candidate && python -B -m unittest -v test_audit_mutation_gate
       - name: Enforce targeted mutation gate
         run: python candidate/audit_mutation.py --main baseline --g1 candidate --output mutation-report.json

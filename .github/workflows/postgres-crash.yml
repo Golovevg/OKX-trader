@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci-disposable-only
@@ -31,5 +31,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install 'psycopg[binary]>=3.2,<4'
+      - run: python -m pip install -r requirements-postgres.txt
       - run: python -m unittest -v test_postgres_crash

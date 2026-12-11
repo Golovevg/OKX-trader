@@ -61,7 +61,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r ui/requirements.txt httpx==0.28.1
+      - run: python -m pip install -r ui/requirements-test.txt
       - run: PYTHONPATH=.:ui python -m unittest discover -s ui -v
       - uses: actions/setup-node@v4
         with:
@@ -116,7 +116,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install playwright==1.51.0
+      - run: python -m pip install -r requirements-browser.txt
       - run: python -m playwright install --with-deps chromium
       - run: docker build -f ui/Dockerfile -t okx-ui:browser .
       - name: Browser and independent worker
