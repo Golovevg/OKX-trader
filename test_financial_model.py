@@ -19,6 +19,13 @@ class FinanceTests(unittest.TestCase):
 
     def test_strict_direction_type(self):
         for side in (True,False,1.0,D(1),'1',0):
-            with self.subTest(side=side),self.assertRaises(ValueError):
-                adverse_price(side,D(99),D(100),D('.01'))
+            with self.subTest(side=side):
+                try:
+                    adverse_price(side,D(99),D(100),D('.01'))
+                except ValueError:
+                    pass
+                except TypeError as exc:
+                    self.fail("Invalid side must be rejected before arithmetic: "+str(exc))
+                else:
+                    self.fail("Invalid side was accepted")
         self.assertEqual(adverse_price(-1,D(99),D(100),D('.01')),D('98.01'))
