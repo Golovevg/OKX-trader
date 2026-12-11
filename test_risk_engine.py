@@ -45,3 +45,17 @@ class RiskTests(unittest.TestCase):
   self.assertEqual(self.reserve(r=replace(self.r,quote_ms='1000')).reason,'stale')
   self.assertEqual(self.reserve(r=replace(self.r,side=True)).reason,'invalid_order')
   with self.assertRaises(ValueError): RiskEngine(replace(Limits(),max_age_ms=True))
+
+ def test_identity_types_fail_closed(self):
+  for field in ('id','instrument','group'):
+   for value in (1,True,['BTC'],None,''):
+    with self.subTest(field=field,value=value):
+     self.assertEqual(self.reserve(r=replace(self.r,**{field:value})).reason,'duplicate_or_invalid_id')
+  exposure=Exposure('e','ETH','crypto',D('.1'),D(10),D(5))
+  for field in ('id','instrument','group'):
+   for value in (1,True,['ETH'],None,''):
+    with self.subTest(field=field,value=value):
+     self.assertEqual(self.reserve(replace(self.s,exposures=(replace(exposure,**{field:value}),))).reason,'invalid_exposure')
+  self.assertEqual(self.reserve(replace(self.s,exposures=({},))).reason,'invalid_exposure')
+  self.assertFalse(self.e.pending)
+  self.assertFalse(self.e.seen)
