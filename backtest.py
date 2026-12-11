@@ -29,7 +29,7 @@ def simulate(rows, signals, bar, cfg, carry):
     step=BARS[bar]; start=int(rows[0][0]); end=int(rows[-1][0])+step
     if not validate(rows,bar,start,end)['complete']: raise ValueError('missing bars')
     for r,s,k in zip(rows,signals,carry):
-        if s.ts!=int(r[0]) or s.target not in (-1,0,1) or (s.target and (s.stop_distance is None or not isfinite(s.stop_distance) or s.stop_distance<=0)): raise ValueError('invalid signal')
+        if type(s.ts) is not int or type(s.target) is not int or s.ts!=int(r[0]) or s.target not in (-1,0,1) or (s.target and (s.stop_distance is None or not isfinite(s.stop_distance) or s.stop_distance<=0)): raise ValueError('invalid signal')
         if not isfinite(k) or (cfg.market=='margin' and k<0): raise ValueError('invalid carry')
     cash=peak=cfg.initial; dd=0.; pos=None; halted=False; blocked=0; trades=[]; exit_fills=[]; curve=[]
     fees=slip=fin=0.
