@@ -122,3 +122,17 @@ class TerminalTests(unittest.TestCase):
         with sqlite3.connect(self.root/"state.json.history.sqlite") as db:
             db.execute("UPDATE segments SET payload=?",(b"corrupt",))
         self.assertEqual(snapshot(self.root,1000000)["checkpoint_state"],"invalid")
+
+    def test_invalid_equity_history_is_not_exposed(self):
+        self.report()
+        for history in ({}, [[-1,"100","100"]], [[True,"100","100"]],
+                        [[1,"100","0"]], [[1,"101","100"]],
+                        [[1,"100","100"],[1,"99","100"]],
+                        [[2,"100","100"],[1,"99","100"]]):
+            with self.subTest(history=history):
+                self.write("equity_history.json",history)
+                s=snapshot(self.root,1001000)
+                self.assertIsNone(s["equity_history"])
+                self.assertEqual(s["state"],"fresh")
+        self.write("equity_history.json",[[1,"-1","100"],[2,"100","100"]])
+        self.assertEqual(len(snapshot(self.root,1001000)["equity_history"]),2)
