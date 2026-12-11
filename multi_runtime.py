@@ -35,7 +35,20 @@ class MultiRuntime(ContinuousRuntime):
                         if disk_cache: cache=bind_runtime(sim,ledger,risk)
                         events=DiskMap(cache,'cash_events') if cache is not None else {}
                     if D(s['capital'])!=capital: raise ValueError('capital mismatch')
+                    if not isinstance(s['marks'],dict) or not isinstance(s['meta'],dict):
+                        raise ValueError('invalid checkpoint metadata')
                     marks={k:D(v) for k,v in s['marks'].items()}; meta=s['meta']; peak=D(s['peak'])
+                    if set(marks)!=set(meta): raise ValueError('inconsistent checkpoint marks')
+                    for instrument,m in meta.items():
+                        if not isinstance(m,dict) or not isinstance(instrument,str) or not instrument:
+                            raise ValueError('invalid position metadata')
+                        entry=sim.orders[m['entry']]
+                        if entry.instrument!=instrument or not all(positive(D(m[k])) for k in ('stop','target','leverage')) or not positive(marks[instrument]):
+                            raise ValueError('invalid entry metadata')
+                        if m['exit'] is not None:
+                            exit_order=sim.orders[m['exit']]
+                            if exit_order.instrument!=instrument or exit_order.side!=-entry.side:
+                                raise ValueError('invalid exit metadata')
                     if not peak.is_finite() or peak<capital: raise ValueError('invalid peak')
                     if type(s.get('clean_shutdown',False)) is not bool: raise ValueError('invalid shutdown seal')
                     if any(v.quantity and k not in meta for k,v in ledger.positions.items()): raise ValueError('missing metadata')
@@ -64,7 +77,7 @@ class MultiRuntime(ContinuousRuntime):
                     if p==self.path and s.get('clean_shutdown') is True and not meta and not marks and not any(v.quantity for v in ledger.positions.values()) and (s['version']==1 or not sim.changed_orders) and self.store.status().get('paused') is True and s.get('risk_limits')==self.limit_identity() and self.healthy_account():
                         self.sim.halted=False; self.risk.halted=False; self.recovered=False
                     break
-                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,sqlite3.Error): continue
+                except (OSError,ValueError,KeyError,TypeError,ArithmeticError,AttributeError,IndexError,sqlite3.Error): continue
             else: raise ValueError('no valid checkpoint')
             # Repair primary without replacing the last valid backup.
             if p==backup: atomic_write(self.path,backup.read_bytes())
@@ -174,7 +187,7 @@ class MultiRuntime(ContinuousRuntime):
             if key in self.cash_events:
                 if self.cash_events[key]['inputs']!=payload: raise ValueError('conflicting settlement')
                 return False
-            if t<self.sim.last.get(instrument,-1): raise ValueError('late settlement')
+            if t<=self.sim.last.get(instrument,-1): raise ValueError('late settlement; reconcile against historical fills')
             p=self.ledger.positions.get(instrument,Position())
             amount=funding(p.quantity,mark,rate)
             event=dict(inputs=payload,amount=str(amount))

@@ -20,6 +20,19 @@ class MultiTests(unittest.TestCase):
         self.r.tick('BTC',2,D(120),D(121),D(100)); self.r.tick('BTC',3,D(119),D(120),D(100)); self.assertNotIn('BTC',self.r.meta); self.assertIn('ETH',self.r.meta)
     def test_backup(self):
         self.enter(); self.r.persist(); self.p.write_bytes(b'broken'); r=MultiRuntime(self.p,self.store,D(10000)); self.assertTrue(r.sim.halted); self.assertEqual(r.ledger.positions,self.r.ledger.positions)
+    def test_malformed_primary_metadata_falls_back_to_backup(self):
+        from recovery import checksummed,atomic_write
+        self.enter(); self.r.persist()
+        original=MultiRuntime.read_envelope(self.p)
+        for changes in ({'marks':[]},{'meta':[]},
+                        {'meta':{**original['meta'],'BTC':{**original['meta']['BTC'],'entry':'missing'}}},
+                        {'meta':{**original['meta'],'BTC':{**original['meta']['BTC'],'exit':'ETH'}}}):
+            with self.subTest(changes=changes):
+                atomic_write(self.p,checksummed({**original,**changes})[0])
+                restored=MultiRuntime(self.p,self.store,D(10000))
+                self.assertTrue(restored.risk.halted)
+                self.assertEqual(restored.ledger.positions,self.r.ledger.positions)
+                self.assertEqual(MultiRuntime.read_envelope(self.p),original)
     def test_limit(self):
         self.r.max_positions=1; self.assertTrue(self.r.submit(self.req('BTC'),D(120),0).accepted); self.assertFalse(self.r.submit(self.req('ETH'),D(120),0).accepted)
 
