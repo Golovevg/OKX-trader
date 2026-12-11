@@ -45,3 +45,16 @@ class TradingConfigTests(unittest.TestCase):
     def test_no_injected_approval(self):
         d=self.get()["draft"];d["approved"]=True
         self.assertEqual(self.client.post("/api/trading/config",json=d).status_code,422)
+
+    def test_persisted_revision_mismatch_rejected(self):
+        import json
+        from contextlib import closing
+        from trading_config import db,load
+        d=self.get()["draft"]
+        self.assertEqual(self.client.post("/api/trading/config",json=d).status_code,200)
+        with closing(db()) as c,c:
+            payload=json.loads(c.execute("SELECT payload FROM trading_drafts WHERE revision=1").fetchone()[0])
+            payload["revision"]=2
+            c.execute("UPDATE trading_drafts SET payload=? WHERE revision=1",(json.dumps(payload),))
+        with self.assertRaisesRegex(ValueError,"Stored draft revision mismatch"):
+            load()
