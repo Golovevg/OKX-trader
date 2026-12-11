@@ -95,7 +95,7 @@ class Scanner:
     def restore(self):
         envelope=json.loads(self.checkpoint.read_bytes())
         payload=envelope["payload"]
-        if envelope["sha256"]!=hashlib.sha256(canonical(payload)).hexdigest() or payload["version"]!=1 or payload["rules"]!=self.identity():
+        if envelope["sha256"]!=hashlib.sha256(canonical(payload)).hexdigest() or type(payload["version"]) is not int or payload["version"]!=1 or payload["rules"]!=self.identity():
             raise ValueError('invalid strategy checkpoint or changed configuration')
         rules={(r.instrument,r.strategy,r.interval_ms):r for r in self.rules}
         for stream in payload["streams"]:
@@ -114,7 +114,7 @@ class Scanner:
             if type(data['count']) is not int or data['count']<len(history) or type(data['prev_ts']) is not int or data['prev_ts']!=timestamps[-1]:
                 raise ValueError('invalid strategy checkpoint cursor')
             last=Signal(**data['last'])
-            if last.ts!=data['prev_ts'] or last.target!=data['pos'] or last.target not in (-1,0,1):
+            if type(last.ts) is not int or type(last.target) is not int or type(data['pos']) is not int or last.ts!=data['prev_ts'] or last.target!=data['pos'] or last.target not in (-1,0,1):
                 raise ValueError('invalid strategy checkpoint signal')
             for name in ('highs','lows','closes','tr'):
                 if not isinstance(data[name],list): raise ValueError('invalid strategy checkpoint buffer')
@@ -127,7 +127,7 @@ class Scanner:
             if last.stop_distance is not None: numbers.append(last.stop_distance)
             if not all(type(v) in (float,int) and isfinite(v) and v>=0 for v in numbers):
                 raise ValueError('invalid strategy checkpoint numbers')
-            if (data['atr'] is None)!=(data['count']<state.params['atr_n']) or (last.stop_distance is None)!=(last.target==0):
+            if (data['atr'] is None)!=(data['count']<state.params['atr_n']) or (last.stop_distance is None)!=(last.target==0) or (last.target and last.stop_distance<=0):
                 raise ValueError('invalid strategy checkpoint readiness')
             state.__dict__.update({**data,'last':last})
             self.states[key]=state; self.history_cache[key]=history
