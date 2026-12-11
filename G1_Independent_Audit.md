@@ -42,3 +42,65 @@ Batch M targeted AUD-M21, M22, M23 checks passed (browser jobs 149863098895,
 149868263358; Linux P95 regression 149856140027). 55 addressed findings
 confirmed by targeted tests, not complete branch acceptance.
 Source-pair coverage reconciliation remains open.
+
+### Batch N — modified legacy test source review (2026-12-11)
+
+Baseline ec2fcb6321ffebbf1a76d9ec86fc3aa8f06e1cbb; reviewed candidate b0b7454f9634c6da4993531af182c90b4a700607.
+Inventory: 45 modified existing test files (new tests excluded).
+All inventory paths reviewed across checkpoints 31–39. Original lines retained
+in sequence except the explicitly reviewed architecture/fixture adaptations below.
+This is source-level preservation evidence, not formal semantic equivalence,
+mutation coverage, or proof of historical strategy qualification.
+
+| File | Review outcome |
+|---|---|
+| test_account_snapshot.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_backtest.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_demo_adapter.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_deployment_diagnostics.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_docker_paper.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_durable_capital.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_evaluation_protocol.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_execution_sim.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_financial_model.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_funding_alignment.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_funding_reconcile.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_g1_protection_capital.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_g1_research_quality.py | One incremental warmup update replaces no batch invocation; no apply or submit retained. |
+| test_multi_runtime.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_okx_data.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_okx_read_core.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_okx_reference.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_okx_resume.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_okx_ws_protection.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_order_lifecycle.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_p0_poll.py | Wrapper forwards keyword arguments as well as positional arguments; isolation assertions unchanged. |
+| test_paper_admin.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_paper_config_manager.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_paper_console.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_paper_cycle.py | Ticker fixture replaced by equivalent best bid/ask book levels; original poll/failure assertions unchanged. |
+| test_paper_dashboard.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_portfolio.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_portfolio_optimizer.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_portfolio_walkforward.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_portfolio_walkforward_v2.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_position_ledger.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_recovery.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_risk_engine.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_stage39_1.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_strategy_router.py | Incremental kernel replaces batch mock; exact closed candle sequence assertion added, conflict/priority and one submission retained. |
+| test_telegram_monitor.py | Original lines retained in sequence; additions reviewed at source level. |
+| test_walkforward.py | Original lines retained in sequence; additions reviewed at source level. |
+| ui/test_backend.py | Explicit loopback client and temporary observation directory; original health/unknown/no trade assertions retained. |
+| ui/test_evaluation_jobs.py | Fabricated synthetic result resealed to exercise protocol; overlap rejection retained and tampering regression added. |
+| ui/test_monitor.py | Original lines retained in sequence; additions reviewed at source level. |
+| ui/test_research_e2e.py | Original lines retained in sequence; additions reviewed at source level. |
+| ui/test_research_jobs.py | Original lines retained in sequence; additions reviewed at source level. |
+| ui/test_result_analysis.py | Original lines retained in sequence; additions reviewed at source level. |
+| ui/test_terminal.py | Original lines retained in sequence; additions reviewed at source level. |
+| ui/test_trading_config.py | Original lines retained in sequence; additions reviewed at source level. |
+
+Added regression checks for exact closed candle sequence and book budget/cash
+conservation across partial fills; exact candidate CI confirmation remains
+required. Batch N source-pair inspection complete, final execution acceptance
+pending. Batch M source coverage reconciliation still open. Main unchanged.
