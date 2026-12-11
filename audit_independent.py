@@ -7,6 +7,7 @@ No live or demo operations. This is a scoped test, not strategy qualification.
 import argparse
 import json
 import random
+import platform
 import subprocess
 import sys
 from fractions import Fraction as F
@@ -90,6 +91,15 @@ def reference(data):
     out["invalid_finance_side"] = True
     out["invalid_risk_side"] = True
     out["invalid_risk_flag"] = True
+    # Independent cash settlement and aggregate portfolio bounds.
+    out["multi_reserve"] = [5,5,0,5,5,0]
+    out["margin_settle"] = [None,None]
+    # Long: collateral 100.2; assets sold for 240, fee .24, debt 101.
+    # Short: collateral 100.2; quote assets 300, buy 2.02 at 72, fee .14544.
+    out["margin_settle"][0]=[F(0),F(101),F("138.76"),F(0),F("38.56"),True]
+    out["margin_settle"][1]=[F("2.02"),F(0),F("154.41456"),F(0),F("54.21456"),True]
+    out["book_depth"] = [["a",F(3),F(302,3),F(302,1000)],["b",F(1),F(101),F(101,1000)],["c",F(2),F(197,2),F(197,1000)]]
+    out["checkpoint"] = [True,"cancelled",F(1),True,True,True]
     return out
 
 def probe(root):
@@ -139,6 +149,47 @@ def probe(root):
     r=Request("a","BTC","g",1,D(100),D(95),D(".1"),D(".1"),D(1),D(2),D(".001"),D(0),100)
     out["invalid_risk_side"]=not RiskEngine().reserve(s,replace(r,side=True),100).accepted
     out["invalid_risk_flag"]=not RiskEngine().reserve(replace(s,connected=1),r,100).accepted
+    from margin_accounting import open_position
+    from tempfile import TemporaryDirectory
+    from recovery import save,restore
+    from pathlib import Path
+    eng=RiskEngine()
+    snap=Snapshot(D(1000),D(1000),D(1000),100,True,True,True)
+    out["multi_reserve"]=[]
+    for i,group in enumerate(("a","a","a","b","b","c")):
+        req=Request(str(i),str(i),group,1,D(10),D(9),D(1),D(1),D(1),D(2),D(0),D(0),100)
+        out["multi_reserve"].append(str(eng.reserve(snap,req,100).lots))
+    out["margin_settle"]=[]
+    for side,price in ((1,120),(-1,72)):
+        p=open_position(side,D(2),D(100),D(2),D(".001")).accrue(D(".01"),D(".01"))
+        v=p.settle(D(price),D(".001"))
+        out["margin_settle"].append([v[k] for k in ("base_repayment","quote_repayment","remaining_quote","shortfall","pnl","fully_repayable")])
+    sim=ExecutionSimulator(D(".001"))
+    for oid,side,size in (("a",1,3),("b",1,2),("c",-1,2)):
+        sim.submit(Order(oid,"BTC",side,D(size),0))
+    if hasattr(sim,"tick_book"):
+        fills=sim.tick_book("BTC",1,[(D(99),D(1)),(D(98),D(1))],[(D(100),D(1)),(D(101),D(3))])
+        out["book_depth"]=[[f.order_id,f.quantity,f.price,f.fee] for f in fills]
+    else:
+        out["book_depth"]="unsupported"
+    sim=ExecutionSimulator(D(".001"))
+    sim.submit(Order("x","BTC",1,D(2),0))
+    sim.tick("BTC",1,D(99),D(100),D(1))
+    with TemporaryDirectory() as tmp:
+        path=Path(tmp)/"checkpoint.json"
+        save(path,sim)
+        save(path,sim)
+        path.write_bytes(b"broken")
+        restored,source=restore(path)
+        v=[restored.halted,restored.orders["x"].status,restored.orders["x"].filled,source==path.with_name(path.name+".bak")]
+        try: restored.submit(Order("new","BTC",1,D(1),2))
+        except RuntimeError: v.append(True)
+        else: v.append(False)
+        source.write_bytes(b"broken")
+        try: restore(path)
+        except ValueError: v.append(True)
+        else: v.append(False)
+        out["checkpoint"]=v
     print(json.dumps(out,default=str,sort_keys=True,allow_nan=False))
 
 def equal(expected, actual):
@@ -157,6 +208,8 @@ def equal(expected, actual):
 def run(root,data):
     root=root.resolve()
     sha=subprocess.check_output(["git","-C",str(root),"rev-parse","HEAD"],text=True).strip()
+    if subprocess.check_output(["git","-C",str(root),"status","--porcelain","--untracked-files=all"],text=True).strip():
+        raise ValueError("dirty checkout: "+str(root))
     proc=subprocess.run([sys.executable,"-I","-B",str(Path(__file__).resolve()),"--probe",str(root)],
                         input=json.dumps(data),text=True,capture_output=True,timeout=60,check=True)
     return sha,json.loads(proc.stdout)
@@ -172,13 +225,13 @@ def main():
     if args.probe:probe(args.probe);return
     if not args.main or not args.g1:parser.error("--main and --g1 required")
     data=fixtures(); expected=reference(data)
-    report={"seed":SEED,"cases":len(expected),"results":{}}
+    report={"seed":SEED,"python":platform.python_version(),"cases":len(expected),"results":{}}
     for name,path in [("main",args.main),("g1",args.g1)]:
         sha,observed=run(path,data)
         if name=="main" and sha!=BASELINE:raise ValueError("unexpected baseline SHA")
         if name=="g1" and args.expect_g1 and sha!=args.expect_g1:raise ValueError("unexpected candidate SHA")
         failures=[k for k,v in expected.items() if k not in observed or not equal(v,observed[k])]
-        unexpected=sorted(set(failures)-(KNOWN_BASELINE if name=="main" else set()))
+        unexpected=sorted(set(failures)-((KNOWN_BASELINE | ({"book_depth"} if observed.get("book_depth")=="unsupported" else set())) if name=="main" else set()))
         report["results"][name]={"sha":sha,"passed":len(expected)-len(failures),
             "failed":failures,"unexpected":unexpected,
             "details":{k:{"expected":expected[k],"actual":observed.get(k)} for k in failures}}
