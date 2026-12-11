@@ -26,7 +26,7 @@ def daily_sharpe(curve, initial, step=300000):
 
 from portfolio import Series, dec
 from risk_engine import Limits
-from okx_data import BARS, validate
+from okx_data import BARS, validate, epoch_ms
 
 @dataclass(frozen=True)
 class History:
@@ -40,7 +40,12 @@ def run(histories, candidates, *, train, test, warmup, holdout_start, min_trades
     step=BARS['5m']; grid=None; usable={}
     for name,h in histories.items():
         if len(h.rows)!=len(h.carry): raise ValueError('unaligned carry')
-        n=sum(int(r[0])+step<=holdout_start for r in h.rows)
+        # Only timestamp metadata is inspected outside the research prefix.
+        timestamps=[epoch_ms(r[0]) for r in h.rows]
+        cutoff=epoch_ms(holdout_start)
+        if any(b<=a for a,b in zip(timestamps,timestamps[1:])):
+            raise ValueError('unordered or duplicate history timestamps')
+        n=sum(t+step<=cutoff for t in timestamps)
         rr=h.rows[:n]; cc=h.carry[:n]
         if len(rr)<warmup+train+test: raise ValueError('insufficient pre-holdout history')
         ts=[int(r[0]) for r in rr]
