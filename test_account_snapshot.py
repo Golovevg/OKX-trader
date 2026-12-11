@@ -21,6 +21,24 @@ class AccountTests(unittest.TestCase):
                 if p.endswith("/balance"):return [{"details":[{"ccy":"USDT"}]}]
                 return super().request(p,params)
         s=collect(C());self.assertIsNone(s["debts"]["USDT"]);self.assertFalse(s["collection_complete"])
+    def test_malformed_snapshot_shapes_fail_closed(self):
+        for endpoint,bad in (("/positions",{}),("/positions",""),("/positions",[None]),
+                             ("/config",[None]),("/config",[{}]),("/balance",[{"details":{}}]),
+                             ("/balance",[{"details":[{"ccy":True,"liab":"0"}]}]),
+                             ("/orders-pending",[None])):
+            with self.subTest(endpoint=endpoint,bad=bad):
+                class C(Client):
+                    def request(self,p,params=None):
+                        if p.endswith(endpoint):return bad
+                        return super().request(p,params)
+                s=collect(C())
+                self.assertFalse(s["collection_complete"])
+                self.assertFalse(s["trading_enabled"])
+                with TemporaryDirectory() as t:
+                    r=reconcile_account(C(),OrderLedger(Path(t)/"o.db"),FillLedger(Path(t)/"f.db","demo1"))
+                    self.assertFalse(r["collection_complete"])
+                    self.assertFalse(r["trading_enabled"])
+        self.assertTrue(collect(Client())["collection_complete"])
     def test_pagination(self):
         class C:
             def request(self,p,q):

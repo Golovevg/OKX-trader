@@ -40,6 +40,20 @@ class ProtectionTests(unittest.TestCase):
         self.r=dict(instId=self.p.instrument,algoId="1",state="live",ordType="conditional",side="sell",posSide="net",tdMode="isolated",reduceOnly=True,slTriggerPxType="mark",slTriggerPx="90",slOrdPx="-1",sz="2")
     def test_exact(self):
         self.assertTrue(audit(self.p,[self.r],snapshot_complete=True)["coverage_observed"])
+    def test_malformed_protection_inventory_not_verified(self):
+        from dataclasses import replace
+        from okx_protection import audit_inventory
+        for positions,orders in (({},{}),("",[]),([],{}),([self.p],[None])):
+            with self.subTest(positions=positions,orders=orders):
+                self.assertFalse(audit_inventory(positions,orders,snapshot_complete=True)["coverage_observed"])
+        for position,order in ((replace(self.p,quantity=D(1)),{**self.r,"sz":True}),
+                               (self.p,{**self.r,"algoId":1}),
+                               (replace(self.p,instrument=""),{**self.r,"instId":""}),
+                               (replace(self.p,market="SWAP"),self.r)):
+            with self.subTest(position=position,order=order):
+                self.assertFalse(audit(position,[order],snapshot_complete=True)["coverage_observed"])
+        self.assertTrue(audit_inventory([],[],snapshot_complete=True)["coverage_observed"])
+        self.assertTrue(audit_inventory([self.p],[self.r],snapshot_complete=True)["coverage_observed"])
     def test_partial(self):
         self.r["sz"]="1"
         self.assertFalse(audit(self.p,[self.r],snapshot_complete=True)["coverage_observed"])

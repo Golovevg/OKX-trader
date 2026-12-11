@@ -7,11 +7,16 @@ def decimal(v):
     if not x.is_finite():raise ValueError("Nonfinite amount")
     return x
 
+def object_rows(rows):
+    if not isinstance(rows,list) or any(not isinstance(row,dict) for row in rows):
+        raise ValueError("Invalid response rows")
+    return rows
+
 def pages(client,path,key,params=None,max_pages=20):
     out=[];seen=set();query=dict(params or {},limit="100")
     for _ in range(max_pages):
-        rows=client.request(path,query)
-        if not isinstance(rows,list) or len(rows)>100:raise ValueError("Invalid page")
+        rows=object_rows(client.request(path,query))
+        if len(rows)>100:raise ValueError("Invalid page")
         for r in rows:
             ident=r[key]
             if not isinstance(ident,str) or not ident or ident in seen:raise ValueError("Duplicate or invalid cursor")
@@ -23,7 +28,7 @@ def pages(client,path,key,params=None,max_pages=20):
 def collect(client,*,monotonic=time.monotonic):
     start=monotonic();issues=[];data={}
     def read(name,fn):
-        try:data[name]=fn()
+        try:data[name]=object_rows(fn())
         except (ValueError,TypeError,KeyError,ArithmeticError,OSError,RuntimeError) as exc:
             data[name]=None;issues.append(name+":"+type(exc).__name__)
     read("config",lambda:client.request("/api/v5/account/config"))
@@ -37,9 +42,11 @@ def collect(client,*,monotonic=time.monotonic):
     debts={}
     try:
         if len(data["config"])!=1 or len(data["balances"])!=1:raise ValueError("Ambiguous account")
-        for r in data["balances"][0]["details"]:
+        uid=data["config"][0].get("uid")
+        if not isinstance(uid,str) or not uid:raise ValueError("Account identity missing")
+        for r in object_rows(data["balances"][0]["details"]):
             c=r["ccy"]
-            if c in debts:raise ValueError("Duplicate currency")
+            if not isinstance(c,str) or not c or c in debts:raise ValueError("Invalid or duplicate currency")
             # Empty/not applicable is unknown, not zero.
             raw=r.get("liab")
             debts[c]=None if raw in (None,"") else str(decimal(raw))
@@ -47,7 +54,7 @@ def collect(client,*,monotonic=time.monotonic):
         seen=set()
         for p in data["positions"]:
             decimal(p["pos"])
-            if not p.get("posId") or not p.get("instId") or p["posId"] in seen:raise ValueError("Position identity missing or duplicated")
+            if any(not isinstance(p.get(k),str) or not p[k] for k in ("posId","instId")) or p["posId"] in seen:raise ValueError("Position identity missing or duplicated")
             seen.add(p["posId"])
     except (ValueError,TypeError,KeyError,ArithmeticError):issues.append("account_fields_incomplete")
     duration=monotonic()-start
