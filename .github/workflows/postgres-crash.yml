@@ -22,11 +22,36 @@ jobs:
         run: |
           set -euo pipefail
           docker build -f docker/postgres/Dockerfile -t okx-postgres:test .
-          docker run -d --name okx-postgres-test -p 127.0.0.1:5432:5432 -e POSTGRES_USER=ci -e POSTGRES_PASSWORD=ci-disposable-only -e POSTGRES_DB=crash_test okx-postgres:test
-          trap 'docker logs okx-postgres-test; docker rm -f okx-postgres-test' EXIT
-          for i in {1..60}; do
-            if docker exec okx-postgres-test pg_isready -U ci -d crash_test; then break; fi
-            sleep 1
+          cleanup() {
+            if docker inspect okx-postgres-test >/dev/null 2>&1; then
+              docker logs okx-postgres-test
+              docker rm -fv okx-postgres-test
+            fi
+          }
+          trap cleanup EXIT
+          for trial in 1 2 3; do
+            echo "POSTGRES_COLD_START $trial"
+            docker run -d --name okx-postgres-test -p 127.0.0.1:5432:5432 -e POSTGRES_USER=ci -e POSTGRES_PASSWORD=ci-disposable-only -e POSTGRES_DB=crash_test okx-postgres:test
+            python - <<'PY'
+          import os
+          import time
+          import psycopg
+          deadline = time.monotonic() + 90
+          while True:
+              try:
+                  with psycopg.connect(os.environ["OKX_TEST_POSTGRES_DSN"], connect_timeout=2) as conn:
+                      db, user, version = conn.execute(
+                          "SELECT current_database(), current_user, current_setting('server_version_num')"
+                      ).fetchone()
+                      if db != "crash_test" or user != "ci" or not 160000 <= int(version) < 170000:
+                          raise RuntimeError(f"Unexpected database identity: {db}, {user}, {version}")
+                      print("POSTGRES_TCP_READY", db, user, version, flush=True)
+                  break
+              except psycopg.OperationalError as exc:
+                  if time.monotonic() >= deadline:
+                      raise RuntimeError("PostgreSQL authenticated TCP readiness timeout") from exc
+                  time.sleep(1)
+          PY
+            python -m unittest -v test_postgres_crash
+            cleanup
           done
-          docker exec okx-postgres-test pg_isready -U ci -d crash_test
-          python -m unittest -v test_postgres_crash
