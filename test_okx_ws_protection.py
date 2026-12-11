@@ -75,3 +75,26 @@ class ProtectionTests(unittest.TestCase):
     def test_spot_unverified(self):
         p=Position("BTC-USDT",Market.SPOT,D(2),D(100),D(90))
         self.assertFalse(audit(p,[],snapshot_complete=True)["coverage_observed"])
+
+    def test_crossed_and_equal_stop_is_not_protection(self):
+        from dataclasses import replace
+        for qty,stop,side,marks in ((D(2),D(90),'sell',(D(89),D(90))),
+                                   (D(-2),D(110),'buy',(D(110),D(111)))):
+            order={**self.r,'side':side,'slTriggerPx':str(stop)}
+            for mark in marks:
+                with self.subTest(qty=qty,mark=mark):
+                    result=audit(replace(self.p,quantity=qty,stop=stop,mark=mark),[order],snapshot_complete=True)
+                    self.assertFalse(result['coverage_observed'])
+                    self.assertEqual(result['reason'],'stop_already_crossed')
+                    self.assertFalse(result['trading_enabled'])
+            mark=D(100)
+            self.assertTrue(audit(replace(self.p,quantity=qty,stop=stop,mark=mark),[order],snapshot_complete=True)['coverage_observed'])
+
+    def test_multiple_matching_stops_rejected_even_if_individually_valid(self):
+        second={**self.r,'algoId':'2'}
+        self.assertTrue(audit(self.p,[second],snapshot_complete=True)['coverage_observed'])
+        for orders in ([self.r,second],[second,self.r]):
+            result=audit(self.p,orders,snapshot_complete=True)
+            self.assertFalse(result['coverage_observed'])
+            self.assertEqual(result['reason'],'missing_or_multiple_stops')
+            self.assertFalse(result['trading_enabled'])
