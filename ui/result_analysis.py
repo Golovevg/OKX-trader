@@ -1,7 +1,8 @@
 """Comparable walk-forward validation metrics; never rank unrelated periods/costs."""
 import hashlib
 import json
-from decimal import Decimal as D
+from decimal import Decimal as D, InvalidOperation
+from math import isfinite
 from research_jobs import jobs
 
 def metrics(payload):
@@ -38,6 +39,20 @@ def comparison():
         if j["status"]!="completed" or not s or not s.get("comparison_scope"):continue
         row={k:s.get(k) for k in ("comparison_scope","validation_start","validation_end","return_pct","max_dd","sharpe","trade_count","profit_factor","profit_factor_state","win_rate","fees","selection","halted","drawdown_limit")}
         row.update(id=j["id"],experiment_id=j["experiment_id"],instruments=j["instruments"],risk_pct=j["risk_pct"])
+        # Persisted summaries are observations, not trusted qualification inputs.
+        try:
+            numeric=[D(str(row[k])) for k in ("return_pct","max_dd","drawdown_limit")]
+            ret,dd,limit=numeric
+            pf=None if row["profit_factor"] is None else D(str(row["profit_factor"]))
+            sharpe=row["sharpe"]
+            if (not all(v.is_finite() for v in numeric) or not 0<=dd or not 0<limit<=1
+                or type(row["trade_count"]) is not int or row["trade_count"]<0
+                or type(row["halted"]) is not bool
+                or (sharpe is not None and (type(sharpe) not in (int,float) or not isfinite(sharpe)))
+                or (pf is not None and (not pf.is_finite() or pf<0))):
+                continue
+        except (InvalidOperation,ValueError,TypeError,OverflowError):
+            continue
         row["sample_sufficient"]=row["trade_count"]>=200
         row["eligible"]=row["sample_sufficient"] and not row["halted"] and D(row["max_dd"])<=D(row["drawdown_limit"]) and D(row["return_pct"])>0 and row["sharpe"] is not None and row["sharpe"]>=1 and row["profit_factor"] is not None and D(row["profit_factor"])>=D("1.5")
         out.append(row)
