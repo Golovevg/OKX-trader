@@ -20,12 +20,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: g1
-          ref: db26d4a62a75414af84ae9976b255c1b083a0da5
+          ref: 8ed179b540868939e43f809651be53c3ab04beaa
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install -r candidate/ui/requirements.txt httpx==0.28.1
+      - run: cd candidate && python -B -m unittest -v test_audit_mutation_gate
       - run: python candidate/audit_mutation.py --main baseline --bypass candidate --g1 g1 --output mutation-report.json
       - uses: actions/upload-artifact@v4
         if: always()
