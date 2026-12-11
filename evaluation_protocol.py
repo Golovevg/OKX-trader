@@ -8,7 +8,7 @@ from portfolio import Series
 from portfolio_v3 import simulate_portfolio
 from multiframe import build_series
 from portfolio_walkforward_v3 import daily_sharpe
-from okx_data import BARS
+from okx_data import BARS, epoch_ms
 from math import isfinite
 
 SCENARIOS={"baseline":(1,1,1),"fee_2x":(2,1,1),"slippage_2x":(1,2,1),"slippage_3x":(1,3,1),"carry_2x":(1,1,2),"combined":(2,3,2)}
@@ -22,11 +22,17 @@ def freeze(payload,*,holdout_end=None):
     m=payload["manifest"];r=payload["result"]
     if r["halted"] or r["final"] is None or D(str(r["final"]))<=D(str(r["initial"])):
         raise ValueError("Validation not positive or halted")
-    counts={}
+    from okx_reference import timestamp
+    cutoff=timestamp(m["holdout_start"])
+    counts={}; previous_end=None
     for f in r["folds"]:
+        start,end=epoch_ms(f["test_start"]),epoch_ms(f["test_end_exclusive"])
+        if not start<end<=cutoff or (previous_end is not None and start<previous_end):
+            raise ValueError("Validation periods overlap or cross holdout")
+        previous_end=end
         i=f["selected"]
         if i is not None:
-            if not any(s["index"]==i and s["eligible"] for s in f["scores"]):raise ValueError("Ineligible selected candidate")
+            if type(i) is not int or not 0<=i<len(m["candidates"]) or not any(type(s["index"]) is int and s["index"]==i and s["eligible"] is True for s in f["scores"]):raise ValueError("Ineligible selected candidate")
             counts[i]=counts.get(i,0)+1
     if not counts:raise ValueError("No eligible validation selection")
     index=min(counts,key=lambda i:(-counts[i],i))
@@ -46,11 +52,13 @@ def qualify_fixed(result, initial, limits):
     losses=-sum((v for v in nets if v<0),D(0))
     pf=wins/losses if losses else None
     sharpe=result["sharpe"]
+    dd=D(str(result["max_dd"])); final=D(str(result["final"]))
+    remaining=result.get("unclosed_positions")
     qualified=bool(len(nets)>=200 and pf is not None and pf.is_finite()
-                   and pf>=D("1.5") and sharpe is not None and isfinite(sharpe)
-                   and sharpe>=1 and not result["halted"] and not result.get("unclosed_positions")
-                   and D(str(result["max_dd"]))<=limits.drawdown
-                   and D(str(result["final"]))>D(str(initial))
+                   and pf>=D("1.5") and sharpe is not None and type(sharpe) is not bool and isfinite(sharpe)
+                   and sharpe>=1 and result["halted"] is False and isinstance(remaining,dict) and not remaining
+                   and dd.is_finite() and 0<=dd<=limits.drawdown
+                   and final.is_finite() and final>D(str(initial))
                    and sum(nets,D(0))>0)
     return {"fixed_candidate_qualified":qualified,"fixed_candidate_trade_count":len(nets),
             "fixed_candidate_profit_factor":pf}
