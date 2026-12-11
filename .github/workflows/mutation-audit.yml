@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: g1
-          ref: ce546bd27da75a58b4118d1f8bffa400550f495d
+          ref: 689b5a2d95f192a8d5bb8eca39ebb95b821b0c41
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
