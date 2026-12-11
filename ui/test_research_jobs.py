@@ -144,3 +144,26 @@ class ResearchJobsTests(unittest.TestCase):
     def test_joint_risk_rejects_duplicate_spot_book(self):
         with self.assertRaises(ValueError):
             Experiment(name='duplicate',strategy='momentum',assets=['BTC'],markets=['SPOT','MARGIN'],timeframes=['5m'],joint_risk=True)
+
+    def test_durable_holdout_seal_blocks_retry_despite_changed_manifest(self):
+        from contextlib import closing
+        from research_jobs import db
+        self.prepare()
+        for table in ("evaluation_seals","holdout_windows"):
+            with self.subTest(table=table):
+                ident=enqueue(self.plan["id"])["id"]
+                cancel(ident)
+                with closing(db()) as c,c:
+                    if table=="evaluation_seals":
+                        c.execute("CREATE TABLE IF NOT EXISTS evaluation_seals (lock_hash TEXT PRIMARY KEY, job_id TEXT NOT NULL)")
+                        c.execute("INSERT INTO evaluation_seals VALUES (?,?)",("a"*64,ident))
+                    else:
+                        c.execute("CREATE TABLE IF NOT EXISTS holdout_windows (instrument TEXT NOT NULL,start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,job_id TEXT NOT NULL,PRIMARY KEY(instrument,start_ms,end_ms))")
+                        c.execute("INSERT INTO holdout_windows VALUES (?,?,?,?)",("BTC-USDT",1,2,ident))
+                manifest=self.root/"results"/ident/"manifest.json"
+                self.assertNotIn("evaluation",json.loads(manifest.read_text()))
+                before={p.name for p in (self.root/"results").iterdir()}
+                with self.assertRaisesRegex(ValueError,"Holdout cannot be retried"):
+                    retry(ident)
+                self.assertEqual({p.name for p in (self.root/"results").iterdir()},before)
+                self.assertEqual(next(j["status"] for j in jobs() if j["id"]==ident),"cancelled")
