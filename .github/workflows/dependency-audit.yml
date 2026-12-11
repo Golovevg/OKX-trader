@@ -46,7 +46,12 @@ jobs:
           python -m venv "$RUNNER_TEMP/auditor"
           "$RUNNER_TEMP/auditor/bin/python" -m pip install pip-audit
           "$RUNNER_TEMP/auditor/bin/python" -m pip freeze > "$RUNNER_TEMP/auditor.txt"
-          "$RUNNER_TEMP/auditor/bin/python" -m pip_audit --strict --no-deps --disable-pip -r "$RUNNER_TEMP/resolved.txt" --format json --output "$RUNNER_TEMP/python-audit.json"
+          status=0
+          "$RUNNER_TEMP/auditor/bin/python" -m pip_audit --strict --no-deps --disable-pip -r "$RUNNER_TEMP/resolved.txt" --format json --output "$RUNNER_TEMP/python-audit.json" || status=$?
+          if test -f "$RUNNER_TEMP/python-audit.json"; then
+            python -c 'import json,sys; p=json.load(open(sys.argv[1])); print(json.dumps([{"name":d["name"],"version":d.get("version"),"vulns":[{"id":v["id"],"fix_versions":v["fix_versions"],"aliases":v.get("aliases",[])} for v in d.get("vulns",[])]} for d in p["dependencies"] if d.get("vulns")],indent=2))' "$RUNNER_TEMP/python-audit.json"
+          fi
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -75,7 +80,10 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund
           npm ls --all --json > "$RUNNER_TEMP/npm-tree.json"
           cp package-lock.json "$RUNNER_TEMP/package-lock.json"
-          npm audit --json > "$RUNNER_TEMP/npm-audit.json"
+          status=0
+          npm audit --json > "$RUNNER_TEMP/npm-audit.json" || status=$?
+          cat "$RUNNER_TEMP/npm-audit.json"
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
