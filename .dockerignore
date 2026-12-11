@@ -19,3 +19,7 @@ config-*.json
 **/*.pem
 **/*.key
 **/.DS_Store
+
+**/node_modules
+ui/dist
+**/.pytest_cache

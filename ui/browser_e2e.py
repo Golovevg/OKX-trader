@@ -17,6 +17,24 @@ def run():
         for name in ("Стратегии","Конструктор","Портфели","Данные","Торговля","Система","Исследования"):
             page.get_by_role("navigation",name="Разделы").get_by_role("link",name=name,exact=True).click()
             expect(page.get_by_role("heading",level=1,name=name,exact=True)).to_be_visible()
+        # Exercise only mocked control responses; never call a real Paper command.
+        page.get_by_role("navigation",name="Разделы").get_by_role("link",name="Торговля",exact=True).click()
+        url="**/api/engine/paper/control"
+        page.route(url,lambda route:route.fulfill(json={"available":True,"paused":True,"worker_alive":True}))
+        page.reload()
+        expect(page.get_by_role("button",name="Разрешить входы")).to_be_disabled()
+        expect(page.get_by_text("Управляющий API недоступен",exact=True)).to_be_visible()
+        page.unroute(url)
+        valid={"mode":"offline_paper","live_trading":False,"available":True,"paused":True,"halted":False,"worker_alive":True,"flat":True,"shutdown_requested":False}
+        page.route(url,lambda route:route.fulfill(json=valid))
+        page.route("**/api/engine/paper/control/start",lambda route:route.fulfill(json=valid))
+        page.reload()
+        expect(page.get_by_role("button",name="Разрешить входы")).to_be_enabled()
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.get_by_role("button",name="Разрешить входы").click()
+        expect(page.get_by_text("Результат не подтверждён. Проверьте состояние перед повтором.",exact=True)).to_be_visible()
+        page.unroute_all()
+        page.get_by_role("navigation",name="Разделы").get_by_role("link",name="Исследования",exact=True).click()
         page.get_by_label("Название",exact=True).fill("Browser synthetic")
         page.get_by_label("Объект",exact=True).select_option("momentum")
         for a in ("ETH","SOL","BNB","XRP","DOT","LINK"):

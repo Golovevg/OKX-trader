@@ -1,6 +1,20 @@
 import {useEffect,useState,useRef} from "react";
 type Snapshot={state:string;timestamp:number|null;age_seconds:number|null;account:Record<string,string>|null;positions:{instrument:string;quantity:string}[]|null;audit:{order_id:string;reason:string}[]|null;fills:{order_id:string;instrument:string;side:number;quantity:string;price:string;fee:string;timestamp_ms:number}[]|null;equity_history:{timestamp:number;equity:string;peak:string}[]|null;halted:boolean|null;paused?:boolean|null;error_present:boolean|null;checkpoint_state:string;checkpoint_match?:boolean|null};
 const labels:Record<string,string>={equity:"Капитал",free_margin:"Свободная маржа",used_margin:"Занятая маржа",realized:"Реализованный PnL",unrealized:"Нереализованный PnL",fees:"Комиссии",cash_adjustments:"Корректировки",capital:"Начальный капитал",margin:"Маржа"};
+type Control={paused:boolean|null;halted:boolean|null;available:boolean;flat?:boolean;worker_alive?:boolean;shutdown_requested?:boolean;launch_supported?:boolean};
+function paperState(v:unknown):v is Control & {mode:"offline_paper";live_trading:false}{
+ if(!v||typeof v!=="object")return false;
+ const s=v as Record<string,unknown>;
+ return s.mode==="offline_paper"&&s.live_trading===false&&["paused","halted","flat","worker_alive","shutdown_requested"].every(k=>typeof s[k]==="boolean");
+}
+function readControl(v:unknown,mode:string):Control|null{
+ if(!v||typeof v!=="object")return null;
+ const s=v as Record<string,unknown>;
+ if(mode==="paper"&&s.available===true&&paperState(s))return s as unknown as Control;
+ if(s.available===false&&s.mode===(mode==="paper"?"offline_paper":mode)&&s.live_trading===false&&s.paused===null&&s.halted===null)
+  return {available:false,paused:null,halted:null,launch_supported:mode==="paper"&&s.launch_supported===true};
+ return null;
+}
 export function TradingTerminal(){
  const [s,setS]=useState<Snapshot|null>(null);
  const [failed,setFailed]=useState(false);
@@ -11,16 +25,26 @@ export function TradingTerminal(){
   try{const r=await fetch('/api/engine/demo/account',{headers:{'X-Paper-Control':'1'},cache:'no-store',signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error();const v=await r.json();if(v.mode!=='demo'||v.read_connected!==true||v.live_trading!==false||v.execution_available!==false)throw Error();setDemo(v);}catch{setDemo(null);}finally{setDemoBusy(false);}
  }
  const [mode,setMode]=useState<'paper'|'demo'|'live'>('paper');
- const [control,setControl]=useState<{paused:boolean|null;halted:boolean|null;available:boolean;flat?:boolean;worker_alive?:boolean;shutdown_requested?:boolean;launch_supported?:boolean}|null>(null);
+ const [control,setControl]=useState<Control|null>(null);
  const generation=useRef(0);
  const commandPending=useRef(false);
  const [busy,setBusy]=useState(false);
  const [message,setMessage]=useState('');
  async function command(action:string){
+  if(mode!=='paper'||commandPending.current)return;
   if(!window.confirm('Paper: '+action+'? Реальные сделки не выполняются.'))return;
-  if(mode!=='paper')return;
   commandPending.current=true;generation.current++;setBusy(true);setControl(null);
-  try{const r=await fetch('/api/engine/'+mode+'/control/'+action,{method:'POST',headers:{'X-Paper-Control':'1'},signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();const result=await r.json();setControl(action==='launch'?null:{...result,available:true});setMessage(action==='launch'?'Запуск запрошен. Ожидается подтверждение управляющего API.':action==='shutdown'?'Запрос завершения принят; остановка процесса ещё не подтверждена.':'Команда подтверждена движком');}catch{setMessage('Результат не подтверждён. Проверьте состояние перед повтором.');}finally{generation.current++;commandPending.current=false;setBusy(false);}
+  try{const r=await fetch('/api/engine/'+mode+'/control/'+action,{method:'POST',headers:{'X-Paper-Control':'1'},signal:AbortSignal.timeout(6000)});if(!r.ok)throw Error();const result=await r.json();
+   if(action==='launch'){
+    if(result?.mode!=='offline_paper'||result.live_trading!==false||result.launch_requested!==true||result.available!==false)throw Error();
+   }else{
+    if(!paperState(result))throw Error();
+    if(action==='start'&&(result.paused!==false||result.halted!==false||result.shutdown_requested!==false)
+       ||action==='pause'&&result.paused!==true
+       ||action==='emergency'&&(result.halted!==true||result.paused!==true)
+       ||action==='shutdown'&&result.shutdown_requested!==true)throw Error();
+   }
+   setControl(action==='launch'?null:{...result,available:true});setMessage(action==='launch'?'Запуск запрошен. Ожидается подтверждение управляющего API.':action==='shutdown'?'Запрос завершения принят; остановка процесса ещё не подтверждена.':'Команда подтверждена движком');}catch{setMessage('Результат не подтверждён. Проверьте состояние перед повтором.');}finally{generation.current++;commandPending.current=false;setBusy(false);}
  }
  useEffect(()=>{
   let stopped=false;let timer:ReturnType<typeof setTimeout>;let c:AbortController;
@@ -29,7 +53,7 @@ export function TradingTerminal(){
    c=new AbortController();const timeout=setTimeout(()=>c.abort(),5000);
    try{if(mode==='paper'){const r=await fetch("/api/terminal",{signal:c.signal,cache:"no-store"});if(!r.ok)throw Error("api");const v:Snapshot=await r.json();if(!stopped){setS(v);setFailed(false);}}
    else if(!stopped){setS(null);setFailed(false);}
-   try{const r=await fetch('/api/engine/'+mode+'/control',{cache:'no-store',signal:c.signal});const value=r.ok?await r.json():null;if(!stopped&&!commandPending.current&&epoch===generation.current)setControl(value);}catch{if(!stopped&&!commandPending.current&&epoch===generation.current)setControl(null);}}
+   try{const r=await fetch('/api/engine/'+mode+'/control',{cache:'no-store',signal:c.signal});const value=r.ok?readControl(await r.json(),mode):null;if(!stopped&&!commandPending.current&&epoch===generation.current)setControl(value);}catch{if(!stopped&&!commandPending.current&&epoch===generation.current)setControl(null);}}
    catch{if(!stopped){setS(null);setFailed(true);if(!commandPending.current&&epoch===generation.current)setControl(null);}}
    finally{clearTimeout(timeout);if(!stopped)timer=setTimeout(poll,10000);}
   }
