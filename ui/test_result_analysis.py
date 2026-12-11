@@ -57,7 +57,30 @@ class AnalysisTests(unittest.TestCase):
                ("sharpe",float("inf")),("sharpe",float("nan")),("sharpe","2")]
         for field,value in cases:
             with self.subTest(field=field,value=value):
-                with patch("result_analysis.jobs",return_value=[job("bad",{**summary,field:value}),job("valid",summary)]):
+                with patch("result_analysis.jobs",return_value=[job("bad",{**summary,field:value}),job("valid",summary)]), patch("result_analysis.verified_result",return_value={"mode":"scenario_only","result":{"sharpe":1.5,"halted":False,"max_dd":".05"},"manifest":{"instruments":{"BTC-USDT":{}},"limits":{"risk":".005"}}}), patch("result_analysis.metrics",return_value={k:v for k,v in summary.items() if k not in ("sharpe","halted","max_dd")}):
                     rows=comparison()["groups"][0]["rows"]
                     self.assertEqual([r["id"] for r in rows],["valid"])
                     self.assertEqual(rows[0]["rank"],1)
+
+    def test_ranking_requires_sealed_result_and_matching_summary(self):
+        import hashlib,json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from result_analysis import comparison
+        p={"mode":"scenario_only","manifest":{"instruments":{"BTC-USDT":{"spec":{},"candles":"/x"}},"start":"a","end":"b","settings":{},"limits":{"risk":".005","drawdown":".15"},"candidates":[[]]},"inputs_sha256":{"/x":"a"},"code_sha256":{},"result":{"initial":"100","final":"110","sharpe":1.5,"halted":False,"max_dd":".05","folds":[{"test_start":1,"test_end_exclusive":2,"selected":0,"out_of_sample":{"trades":[{"net":"2"},{"net":"-1"}]*100,"fees":"0.2"}}]}}
+        raw=json.dumps(p).encode()
+        summary={**metrics(p),"sharpe":1.5,"halted":False,"max_dd":".05","result_sha256":hashlib.sha256(raw).hexdigest()}
+        with TemporaryDirectory() as root:
+            for ident in ("valid","tampered","unsealed","forged"):
+                d=Path(root)/ident;d.mkdir()
+                (d/"result.json").write_bytes(raw+b" " if ident=="tampered" else raw)
+            def job(ident,s):
+                return dict(id=ident,experiment_id="e",status="completed",summary=s,instruments=["WRONG"],risk_pct="99")
+            rows=[job("valid",summary),job("tampered",summary),job("unsealed",{**summary,"result_sha256":None}),job("forged",{**summary,"return_pct":"999"})]
+            with patch("research_jobs.job_dir",return_value=Path(root)),patch("result_analysis.jobs",return_value=rows):
+                actual=comparison()["groups"][0]["rows"]
+                self.assertEqual([r["id"] for r in actual],["valid"])
+                self.assertEqual(actual[0]["instruments"],["BTC-USDT"])
+                self.assertEqual(actual[0]["risk_pct"],"0.500")
+                self.assertEqual(actual[0]["rank"],1)
