@@ -74,7 +74,7 @@ class WorkingCache:
                 self._temporary.cleanup(); self._temporary=None
     def execute(self,sql,args=()):
         with self.lock:
-            with closing(self.db.execute(sql,args)): pass
+            with closing(self.db.execute(sql,args)) as c: return c.rowcount
     def one(self,sql,args=()):
         with self.lock:
             with closing(self.db.execute(sql,args)) as c: return c.fetchone()
@@ -110,9 +110,29 @@ class DiskMap(MutableMapping):
     def __setitem__(self,k,v):
         key=self.key(k); payload=json.dumps(self.encode(v),separators=(',',':'),allow_nan=False)
         with self.cache.lock:
-            new=k not in self
-            self.cache.execute(f'INSERT INTO {self.name} VALUES (?,?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload',(key,payload))
-            if new: self.count+=1
+            # One statement for a new key; existing identical values do not
+            # rewrite pages. Only the key conflict is suppressed.
+            inserted=self.cache.execute(f'INSERT INTO {self.name} VALUES (?,?) ON CONFLICT(key) DO NOTHING',(key,payload))
+            if inserted==1:
+                self.count+=1
+            elif inserted==0:
+                self.cache.execute(f'UPDATE {self.name} SET payload=? WHERE key=? AND payload<>?',(payload,key,payload))
+            else:
+                raise ValueError('unexpected cache insert rowcount')
+    def get_many(self,keys):
+        # Bounded by callers; chunking also avoids SQLite variable limits.
+        unique=list(dict.fromkeys(keys))
+        result={}
+        with self.cache.lock:
+            for start in range(0,len(unique),100):
+                batch=unique[start:start+100]
+                encoded={self.key(k):k for k in batch}
+                placeholders=','.join('?' for _ in encoded)
+                for key,payload in self.cache.rows(f'SELECT key,payload FROM {self.name} WHERE key IN ({placeholders})',tuple(encoded)):
+                    result[encoded[key]]=self.decode(json.loads(payload))
+            for key in unique:
+                if key not in result: raise KeyError(key)
+        return result
     def __delitem__(self,k):
         with self.cache.lock:
             if k not in self: raise KeyError(k)

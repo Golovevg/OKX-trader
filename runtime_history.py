@@ -21,6 +21,15 @@ def fill_record(sim,f):
     return dict(**record_row(f),instrument=sim.orders[f.order_id].instrument,side=sim.orders[f.order_id].side)
 
 def preview(sim):
+    # The latest 100 fills already form a bounded window. Fetch their orders
+    # once instead of a separate SQLite lookup for each order field.
+    from runtime_cache import DiskMap
+    if isinstance(sim.orders,DiskMap):
+        with sim.orders.cache.lock:
+            fills=sim.fills[-100:]
+            orders=sim.orders.get_many(f.order_id for f in fills)
+            return [dict(**record_row(f),instrument=orders[f.order_id].instrument,
+                         side=orders[f.order_id].side) for f in fills]
     return [fill_record(sim,f) for f in sim.fills[-100:]]
 
 class History:
