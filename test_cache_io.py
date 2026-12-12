@@ -57,7 +57,7 @@ class CacheIOTests(unittest.TestCase):
         cache=bind_runtime(sim,ledger,risk,self.root);self.addCleanup(cache.close)
         for i in range(150):
             key=str(i);sim.submit(Order(key,'BTC' if i%2 else 'ETH',1 if i%3 else -1,D(1),i*2))
-            sim.fills.append(Fill(key,i*2+1,D(1),D(100),D('.05')))
+            sim.fills.append(Fill(order_id=key,quantity=D(1),price=D(100),fee=D('.05'),timestamp_ms=i*2+1))
         expected=[fill_record(sim,f) for f in sim.fills[-100:]]
         statements=[];cache.db.set_trace_callback(statements.append)
         try:actual=preview(sim)
