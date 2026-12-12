@@ -6,6 +6,11 @@ A cache write failure propagates through the existing fail-closed paths.
 """
 import json
 import sqlite3
+import shutil
+import tempfile
+import sys
+import re
+from pathlib import Path
 from collections.abc import MutableMapping, MutableSet, Sequence
 from contextlib import closing
 from decimal import Decimal as D
@@ -13,16 +18,60 @@ from threading import RLock
 from execution_sim import Order, Fill
 from recovery import record_row
 
+MIN_FREE_BYTES=64*1024*1024
+
+def filesystem_type(directory):
+    """Linux mount type for a resolved path; unknown on other platforms."""
+    if sys.platform!='linux': return None
+    target=Path(directory).resolve()
+    matches=[]
+    try:
+        for line in Path('/proc/self/mountinfo').read_text().splitlines():
+            left,right=line.split(' - ',1)
+            mount=Path(re.sub(r'\\([0-7]{3})',lambda m:chr(int(m[1],8)),left.split()[4]))
+            if target.is_relative_to(mount): matches.append((len(mount.parts),right.split()[0]))
+    except (OSError,ValueError,IndexError): return None
+    return max(matches,default=(0,None),key=lambda p:p[0])[1]
+
 class WorkingCache:
-    def __init__(self):
-        # Empty filename requests a private temporary SQLite database.
-        self.db=sqlite3.connect('',isolation_level=None,check_same_thread=False)
+    def __init__(self,directory=None):
+        # Explicit named private database; never rely on SQLite's implicit
+        # temporary-file placement (Docker /tmp may be a RAM-backed tmpfs).
+        self.directory=Path(directory if directory is not None else tempfile.gettempdir()).resolve()
         self.lock=RLock()
-        self.db.execute('PRAGMA temp_store=FILE')
-        self.db.execute('PRAGMA cache_size=-2048')
-        self.db.execute('PRAGMA mmap_size=0')
-        self.db.execute('PRAGMA journal_mode=OFF')
-        self.db.execute('PRAGMA synchronous=OFF')
+        self.filesystem=filesystem_type(self.directory)
+        if directory is not None and self.filesystem in ('tmpfs','ramfs'):
+            raise ValueError('Working cache requires a non-RAM-backed state filesystem')
+        self.check_space()
+        self._temporary=tempfile.TemporaryDirectory(prefix='.okx-working-',dir=self.directory)
+        self.path=Path(self._temporary.name)/'cache.sqlite'
+        try:
+            self.db=sqlite3.connect(str(self.path),isolation_level=None,check_same_thread=False)
+            self.db.execute('PRAGMA temp_store=FILE')
+            self.db.execute('PRAGMA cache_size=-2048')
+            self.db.execute('PRAGMA mmap_size=0')
+            self.db.execute('PRAGMA journal_mode=OFF')
+            self.db.execute('PRAGMA synchronous=OFF')
+        except BaseException:
+            self.close()
+            raise
+    def check_space(self):
+        free=shutil.disk_usage(self.directory).free
+        if free<MIN_FREE_BYTES:
+            raise OSError('Working cache filesystem free space below 64 MiB')
+        return free
+    def metrics(self):
+        return dict(database_bytes=self.path.stat().st_size,
+                    free_bytes=shutil.disk_usage(self.directory).free,
+                    minimum_free_bytes=MIN_FREE_BYTES,filesystem=self.filesystem)
+    def close(self):
+        # Do not delete an open database; close first. Crash leftovers are
+        # disposable, but only an operator holding the state lock may remove them.
+        with self.lock:
+            if getattr(self,'db',None) is not None:
+                self.db.close(); self.db=None
+            if getattr(self,'_temporary',None) is not None:
+                self._temporary.cleanup(); self._temporary=None
     def execute(self,sql,args=()):
         with self.lock:
             with closing(self.db.execute(sql,args)): pass
@@ -34,8 +83,8 @@ class WorkingCache:
             with closing(self.db.execute(sql,args)) as c:
                 yield from c
     def __del__(self):
-        try: self.db.close()
-        except (AttributeError,sqlite3.Error): pass
+        try: self.close()
+        except (AttributeError,OSError,sqlite3.Error): pass
 
 def order_from(data):
     return Order(**{**data,'quantity':D(data['quantity']),'filled':D(data['filled']),
@@ -127,8 +176,8 @@ def bind_ledger(ledger,cache,prefix='ledger'):
     for k,v in ledger.filled_by_order.items(): totals[k]=v
     ledger.seen=seen; ledger.filled_by_order=totals
 
-def bind_runtime(sim,ledger,risk):
-    cache=WorkingCache()
+def bind_runtime(sim,ledger,risk,directory=None):
+    cache=WorkingCache(directory)
     orders=DiskMap(cache,'orders',record_row,order_from)
     fills=DiskFills(cache)
     for k,v in sim.orders.items(): orders[k]=v

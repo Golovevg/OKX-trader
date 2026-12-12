@@ -8,6 +8,41 @@ from pathlib import Path
 from collections import deque
 from threading import RLock
 
+def memory_metrics():
+    """Counters are separate, overlapping categories; do not sum them."""
+    result=dict(anonymous_bytes=None,cgroup_memory_bytes=None,cgroup_inactive_file_bytes=None,
+                cgroup_anon_bytes=None,cgroup_file_bytes=None,cgroup_shmem_bytes=None,
+                cgroup_slab_reclaimable_bytes=None,cgroup_slab_unreclaimable_bytes=None,
+                cgroup_working_set_bytes=None,cgroup_version=None)
+    if sys.platform!='linux': return result
+    try:
+        for line in Path('/proc/self/smaps_rollup').read_text().splitlines():
+            if line.startswith('Anonymous:'): result['anonymous_bytes']=int(line.split()[1])*1024
+    except (OSError,ValueError,IndexError): pass
+    try:
+        for line in Path('/proc/self/cgroup').read_text().splitlines():
+            _,controllers,relative=line.split(':',2)
+            if controllers=='':
+                root=Path('/sys/fs/cgroup'); version=2; usage='memory.current'
+            elif 'memory' in controllers.split(','):
+                root=Path('/sys/fs/cgroup/memory'); version=1; usage='memory.usage_in_bytes'
+            else: continue
+            directory=(root/relative.lstrip('/')).resolve()
+            if not directory.is_relative_to(root): continue
+            counters={k:int(v) for k,v in (s.split() for s in (directory/'memory.stat').read_text().splitlines())}
+            current=int((directory/usage).read_text())
+            def value(v2,v1): return counters.get(v2 if version==2 else v1)
+            inactive=value('inactive_file','total_inactive_file')
+            result.update(cgroup_version=version,cgroup_memory_bytes=current,cgroup_inactive_file_bytes=inactive,
+                cgroup_anon_bytes=value('anon','total_rss'),cgroup_file_bytes=value('file','total_cache'),
+                cgroup_shmem_bytes=value('shmem','total_shmem'),
+                cgroup_slab_reclaimable_bytes=value('slab_reclaimable','total_slab_reclaimable'),
+                cgroup_slab_unreclaimable_bytes=value('slab_unreclaimable','total_slab_unreclaimable'),
+                cgroup_working_set_bytes=None if inactive is None else max(0,current-inactive))
+            break
+    except (OSError,ValueError,IndexError): pass
+    return result
+
 def process_metrics():
     # ru_maxrss is bytes on macOS and KiB on Linux. It is a high-water mark,
     # not current resident memory. CPU time is process-wide, not thread CPU.
@@ -35,13 +70,14 @@ def process_metrics():
             rss=int(raw.strip())
             if rss>=0: result['rss_bytes']=rss*1024
         except (OSError,ValueError,subprocess.SubprocessError): pass
+    result.update(memory_metrics())
     return result
 
 class RuntimeTelemetry:
     WINDOW=256
     def __init__(self):
         self.lock=RLock(); self.samples=deque(maxlen=self.WINDOW)
-        self.successes=0; self.failures=0; self.last_ms=None; self.process=None; self.checkpoint_bytes=None
+        self.successes=0; self.failures=0; self.last_ms=None; self.process=None; self.checkpoint_bytes=None; self.cache_metrics=None
     def checkpoint(self,started_ns,success,size=None):
         duration=(time.monotonic_ns()-started_ns)/1_000_000
         with self.lock:
@@ -53,6 +89,8 @@ class RuntimeTelemetry:
     def sample(self):
         try: measured=process_metrics()
         except (OSError,ValueError,OverflowError): return
+        try: measured['working_cache']=self.cache_metrics() if self.cache_metrics is not None else None
+        except (OSError,ValueError): measured['working_cache']=None
         now=time.monotonic()
         measured.update(cpu_percent_one_core=None,write_bytes_per_second=None)
         with self.lock:

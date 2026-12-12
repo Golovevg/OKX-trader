@@ -13,7 +13,7 @@ import sqlite3
 class MultiRuntime(ContinuousRuntime):
     def __init__(self,path,store,capital,max_positions=10,*,limits=Limits(),disk_cache=True):
         if type(max_positions) is not int or max_positions<1: raise ValueError('max_positions')
-        self.path=Path(path); self.store=store; self.lock=RLock(); self.max_positions=max_positions
+        self.path=Path(path); self.path.parent.mkdir(parents=True,exist_ok=True); self.store=store; self.lock=RLock(); self.max_positions=max_positions
         self.risk=RiskEngine(limits); self.sim=ExecutionSimulator(); self.ledger=Ledger(capital)
         self.telemetry=RuntimeTelemetry(); self._checkpoint_bytes=None
         self.cash_events={}; self._pending_cash={}; self._cash_total=D(0); self.meta={}; self.marks={}; self.peak=capital; self.recovered=False
@@ -28,12 +28,12 @@ class MultiRuntime(ContinuousRuntime):
                         settings=s['sim_settings']
                         if set(settings)!={'fee','latency','last'}: raise ValueError('invalid simulator settings')
                         sim=ExecutionSimulator(D(settings['fee']),settings['latency']); ledger=Ledger(capital)
-                        if disk_cache: cache=bind_runtime(sim,ledger,risk)
+                        if disk_cache: cache=bind_runtime(sim,ledger,risk,self.path.parent)
                         events=DiskMap(cache,'cash_events') if cache is not None else {}
                         self.history.restore(s['history_head'],settings,sim,ledger,events)
                     else:
                         sim=decode(s['sim'].encode()); ledger=Ledger.replay(capital,sim)
-                        if disk_cache: cache=bind_runtime(sim,ledger,risk)
+                        if disk_cache: cache=bind_runtime(sim,ledger,risk,self.path.parent)
                         events=DiskMap(cache,'cash_events') if cache is not None else {}
                     if D(s['capital'])!=capital: raise ValueError('capital mismatch')
                     if not isinstance(s['marks'],dict) or not isinstance(s['meta'],dict):
@@ -84,12 +84,13 @@ class MultiRuntime(ContinuousRuntime):
             if p==backup: atomic_write(self.path,backup.read_bytes())
         else:
             if disk_cache:
-                self._cache=bind_runtime(self.sim,self.ledger,self.risk)
+                self._cache=bind_runtime(self.sim,self.ledger,self.risk,self.path.parent)
                 self.cash_events=DiskMap(self._cache,'cash_events')
             self.persist()
             self.persist()  # establish both durable copies for a new session
         if disk_cache and not hasattr(self,'_cache'):
-            self._cache=bind_runtime(self.sim,self.ledger,self.risk)
+            self._cache=bind_runtime(self.sim,self.ledger,self.risk,self.path.parent)
+        self.telemetry.cache_metrics=self._cache.metrics if getattr(self,'_cache',None) is not None else None
         # Consume the clean seal before allowing any activity. A crash on this
         # session must not be mistaken for another orderly shutdown.
         if self.path.exists() and not self.recovered and not self.risk.halted:
@@ -126,6 +127,7 @@ class MultiRuntime(ContinuousRuntime):
         if clean_shutdown and (self.store.status().get('paused') is not True or self.risk.halted or self.sim.halted or self.meta or self.marks or self.risk.pending or any(p.quantity for p in self.ledger.positions.values()) or self.sim.active or not self.healthy_account()):
             raise ValueError('clean shutdown requires paused flat healthy engine')
         try:
+            if getattr(self,'_cache',None) is not None: self._cache.check_space()
             if len(self.sim.fills)<self._saved_fills or len(self.sim.orders)<self._saved_orders: raise ValueError('simulator history truncated')
             dirty=self.sim.changed_orders
             if len(self.sim.orders)-self._saved_orders>len(dirty): raise ValueError('untracked orders')

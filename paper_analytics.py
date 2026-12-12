@@ -32,7 +32,7 @@ class TradeStats:
         # replacement, truncation or changed boundary rather than reuse stale totals.
         if self.sim is not sim or self.ledger.capital!=runtime.ledger.capital or len(sim.fills)<self.offset or (self.offset and sim.fills[self.offset-1]!=self.last):
             self.__init__(); self.sim=sim; self.ledger=Ledger(runtime.ledger.capital)
-            if isinstance(sim.fills,DiskFills): bind_ledger(self.ledger,WorkingCache(),'analytics')
+            if isinstance(sim.fills,DiskFills): bind_ledger(self.ledger,WorkingCache(sim.fills.cache.directory),'analytics')
         try:
             for index in range(self.offset,len(sim.fills)):
                 f=sim.fills[index]; o=sim.orders[f.order_id]; i=o.instrument
